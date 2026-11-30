@@ -157,6 +157,7 @@ Cloth uses tessellation in the new renderer. The rewritten `d3deng_draw` path ha
 * Expand the existing Lua scripting support.
 * Add a mod loader for custom game content.
 * Jolt Physics.
+* GPU WebM decoding or CPU multithreaded.
 * Add support for `.DFS` V4 archives.
 
 ## Known Issues
