@@ -167,10 +167,8 @@ xbool dlg_campaign_menu::Create( s32                        UserID,
         {
             // look up the vault by the mapID
             s32 VaultIndex;
-            g_LoreList.GetVaultByMapID( MapID, VaultIndex );
-
             // see if we unlocked ANYTHING in this vault
-            if( Profile.GetLoreAcquired( VaultIndex, -1 ) )
+            if( g_LoreList.FindVaultByMapID( MapID, VaultIndex ) && Profile.GetLoreAcquired( VaultIndex, -1 ) )
             {
                 // found some lore!
                 bFoundLore = TRUE;

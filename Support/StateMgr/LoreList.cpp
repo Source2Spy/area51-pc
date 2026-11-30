@@ -202,15 +202,12 @@ const lore_entry* lore_list::Find( s32 LoreID )
         return NULL;
     }
 
-    lore_entry* pLoreList = m_LoreList;
-
-    while( pLoreList->LoreID != -1 )
+    for( s32 i = 0; i < LORE_TABLE_SIZE && m_LoreList[i].LoreID != -1; i++ )
     {
-        if( pLoreList->LoreID == LoreID )
+        if( m_LoreList[i].LoreID == LoreID )
         {
-            return pLoreList;
+            return &m_LoreList[i];
         }
-        pLoreList++;
     }
 
     return NULL;
@@ -260,6 +257,15 @@ const xwchar* lore_list::GetLoreName( s32 LoreID )
 
 lore_vault* lore_list::GetVaultByMapID( s32 MapID, s32& Index )
 {
+    lore_vault* pVault = FindVaultByMapID( MapID, Index );
+    ASSERTS( pVault, "Could not look up vault from mapID" );
+    return pVault;
+}
+
+//=========================================================================
+
+lore_vault* lore_list::FindVaultByMapID( s32 MapID, s32& Index )
+{
     lore_vault* pVault = m_LoreVault;
     Index = 0;
 
@@ -274,7 +280,6 @@ lore_vault* lore_list::GetVaultByMapID( s32 MapID, s32& Index )
         Index++;
     }
 
-    ASSERTS( FALSE, "Could not look up vault from mapID" );
     Index = -1;
     return NULL;
 }
@@ -473,4 +478,3 @@ void lore_list::Append( const char* pManifest )
         AddToVault( Entry );
     }
 }
-

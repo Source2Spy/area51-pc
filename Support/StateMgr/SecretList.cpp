@@ -53,7 +53,10 @@ void secret_list::Clear( void )
 {
     // clear the list
     x_memset( m_SecretList, 0, sizeof( m_SecretList ) );
-    m_SecretList[0].SecretID = -1;
+    for( s32 i = 0; i < SECRET_TABLE_SIZE; i++ )
+    {
+        m_SecretList[i].SecretID = -1;
+    }
 }
 
 //=========================================================================
@@ -93,6 +96,10 @@ xbool secret_list::Append( const secret_entry& Entry )
 
 secret_entry* secret_list::GetByIndex( s32 Index )
 {
+    if( Index < 0 || Index >= SECRET_TABLE_SIZE || m_SecretList[Index].SecretID == -1 )
+    {
+        return NULL;
+    }
     return &m_SecretList[Index];
 }
 
@@ -226,4 +233,3 @@ void secret_list::Append( const char* pManifest )
         Append( Entry );
     }
 }
-

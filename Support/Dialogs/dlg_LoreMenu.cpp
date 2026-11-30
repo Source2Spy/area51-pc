@@ -84,9 +84,6 @@ ui_manager::dialog_tem LoreMenuDialog =
 
 //==============================================================================
 
-static xbool s_Scaled = FALSE;
-
-//==============================================================================
 //  REGISTRATION
 //==============================================================================
 
@@ -110,6 +107,7 @@ ui_win* dlg_lore_menu_factory( s32 UserID, ui_manager* pManager, ui_manager::dia
 //==============================================================================
 
 dlg_lore_menu::dlg_lore_menu( void )
+    : m_bBackgroundMovieSuspended( FALSE )
 {
 }
 
@@ -140,7 +138,6 @@ xbool dlg_lore_menu::Create( s32                        UserID,
     Success = ui_dialog::Create( UserID, pManager, pDialogTem, Position, pParent, Flags );
 
     m_CurrHL = 0;
-    s_Scaled = FALSE;
 
     // load bitmaps
     m_LoreIconID[LORE_TYPE_VIDEO]   = g_UiMgr->LoadBitmap( "LoreVideo",  "LORE/INTERFACE/UI_LOREVIDEO.XBMP"   );
@@ -151,7 +148,6 @@ xbool dlg_lore_menu::Create( s32                        UserID,
 
     // set up nav text 
     xwstring navText(g_StringTableMgr( "ui", "IDS_NAV_BACK" ));
-    //navText += g_StringTableMgr( "ui", "IDS_NAV_CYCLE_VAULT" );
     SetNavText( navText );
     // setup lore main box
     m_pLoreMain = static_cast<ui_blankbox*>( FindChildByID( IDC_LORE_MAIN ) );
@@ -190,50 +186,32 @@ xbool dlg_lore_menu::Create( s32                        UserID,
     // get the active player profile
     player_profile& Profile = g_StateMgr.GetActiveProfile( 0 );
 
-    s32 Count = 0;
-    for( s32 i=0; i<g_MapList.GetCount(); i++ )
+    for( s32 i = 0; i < g_MapList.GetCount() && m_pLoreSelect->GetItemCount() < NUM_VAULTS; i++ )
     {
         const map_entry& Entry = *g_MapList.GetByIndex( i );
-        s32 MapID = Entry.GetMapID();
-
         // check if of the correct game type
-        if( ( Entry.GetGameType() == GAME_CAMPAIGN ) && ( MapID < 2000 ) )
+        if( Entry.GetGameType() != GAME_CAMPAIGN || Entry.GetMapID() >= 2000 )
         {
-            if( Count < NUM_VAULTS )
-            {
-                // look up the vault by the mapID
-                s32 VaultIndex;
-                g_LoreList.GetVaultByMapID( MapID, VaultIndex );
-
-#if 0 //defined (mbillington) || (jhowa)
-                // unlock it all!
-                if( 1 )
-#else
-                // see if we unlocked ANYTHING in this vault
-                if( Profile.GetLoreAcquired( VaultIndex, -1 ) )
-#endif
-                {
-                    // add an entry to the list
-                    xwstring DisplayName;
-                    if( !DecodeFontText( Entry.GetDisplayName(), DisplayName ) )
-                    {
-                        x_DebugMsg( "Lore menu: skipping map ID %d with invalid UTF-8 name.\n", Entry.GetMapID() );
-                        continue;
-                    }
-                    m_pLoreSelect->AddItem( DisplayName, reinterpret_cast<uaddr>( &Entry ) );
-                    // increment count
-                    Count++;
-                }
-            }
+            continue;
         }
+
+        // look up the vault by the mapID
+        s32 VaultIndex;
+        const lore_vault* pVault = g_LoreList.FindVaultByMapID( Entry.GetMapID(), VaultIndex );
+        if( !pVault || !Profile.GetLoreAcquired( VaultIndex, -1 ) )
+        {
+            continue;
+        }
+
+        // add an entry to the list
+        xwstring DisplayName;
+        if( !DecodeFontText( Entry.GetDisplayName(), DisplayName ) )
+        {
+            x_DebugMsg( "Lore menu: skipping map ID %d with invalid UTF-8 name.\n", Entry.GetMapID() );
+            continue;
+        }
+        m_pLoreSelect->AddItem( DisplayName, reinterpret_cast<uaddr>( pVault ), VaultIndex );
     }
-
-    ASSERT( Count ); // Should have at least 1!
-
-    // clear new lore flag
-    Profile.ClearNewLoreUnlocked();
-    // checksum profile to prevent unwanted "changed" messages appearing
-    Profile.Checksum();
 
     // set up buttons
     m_pLoreButton[0]  = static_cast<ui_button*>( FindChildByID( IDC_LORE_BUTTON_1 ) );
@@ -275,11 +253,13 @@ xbool dlg_lore_menu::Create( s32                        UserID,
     m_pLoreLine3    ->SetLabelColor( xcolor(255,252,204,255) );
 
 
-    m_pLoreSelect->SetSelection( 0 );
-    PopulateLoreDetails( TRUE );
-
-    // set focus
-    GotoControl( m_pLoreSelect );
+    if( m_pLoreSelect->GetItemCount() > 0 )
+    {
+        m_pLoreSelect->SetSelection( 0 );
+        PopulateLoreDetails( TRUE );
+        Profile.ClearNewLoreUnlocked();
+        Profile.Checksum();
+    }
 
     // Initialize popup
     m_PopUp = NULL;
@@ -288,7 +268,6 @@ xbool dlg_lore_menu::Create( s32                        UserID,
     m_scaleCount        = 0.0f;
     m_bScreenIsOn       = FALSE;
     m_bScaleDown        = FALSE;
-    m_TimeOut           = 0.0f;
     m_bCycleBitmap      = FALSE;
     m_bFullScreenMode   = FALSE;
     m_CurrentType       = LORE_TYPE_UNKNOWN;
@@ -307,6 +286,8 @@ xbool dlg_lore_menu::Create( s32                        UserID,
 
 void dlg_lore_menu::Destroy( void )
 {
+    RestoreBackgroundMovie();
+
     ui_dialog::Destroy();
 
     // kill screen wipe
@@ -389,7 +370,7 @@ void dlg_lore_menu::Render( s32 ox, s32 oy )
     if( m_bScreenIsOn )
     {
         irect const UserBounds = g_UiMgr->GetUserBounds( m_UserID );
-        g_UiMgr->RenderRect( UserBounds, xcolor( 0, 0, 0, m_FadeLevel ), FALSE );
+        g_UiMgr->RenderRect( UserBounds, xcolor( 0, 0, 0, static_cast<u8>( 205.0f * m_PreviewAmount ) ), FALSE );
     }
 
     // render full screen?
@@ -406,56 +387,39 @@ void dlg_lore_menu::Render( s32 ox, s32 oy )
         // render border
         g_UiMgr->RenderRect( m_DrawPos, xcolor(255,252,204,255), FALSE );
 
-        // render movie/button bitmap
-        if( m_TimeOut || (m_scaleCount && m_bScaleDown) )
-        {
-            irect r = m_DrawPos;
-            r.t += 2;
-            r.l += 2;
-            r.b -= 2;
-            r.r -= 2;
+        irect r = m_DrawPos;
+        r.Deflate( 2, 2 );
 
+        xbool const IsMedia = (m_CurrentType == LORE_TYPE_VIDEO) || (m_CurrentType == LORE_TYPE_AUDIO);
+        if( (m_PreviewAmount < 1.0f) || (IsMedia && !m_bBackgroundMovieSuspended) )
+        {
             m_pManager->RenderBitmap( m_pSelectedIcon->GetBitmap(), r, xcolor(255,252,204,255) );
         }
-        else
+
+        if( IsMedia )
         {
-            switch( m_CurrentType )
+            if( m_bBackgroundMovieSuspended && Movie.IsPlaying() )
             {
-                case LORE_TYPE_VIDEO:
-                case LORE_TYPE_AUDIO:
+                Movie.Render( TRUE );
+            }
+        }
+        else if( m_PreviewAmount > 0.0f )
+        {
+            // change the bitmap
+            if( m_bCycleBitmap )
+            {
+                m_bCycleBitmap = FALSE;
+                g_UiMgr->UnloadBitmap( "Still" );
+                if( m_CurrentType == LORE_TYPE_TEXT )
                 {
-                    if( Movie.IsPlaying() )
-                    {
-                        Movie.Render( TRUE );
-                    }
+                    m_StillBitmapID = g_UiMgr->LoadBitmap( "Still", xfs( "LORE/IMAGES/%s.xbmp", m_FileName ) );
                 }
-                break;
-
-                default:
+                else
                 {
-                    irect r = m_DrawPos;
-                    r.t += 2;
-                    r.l += 2;
-                    r.b -= 2;
-                    r.r -= 2;
-
-                    // change the bitmap
-                    if( m_bCycleBitmap )
-                    {
-                        m_bCycleBitmap = FALSE;
-                        g_UiMgr->UnloadBitmap( "Still" );
-                        if( m_CurrentType == LORE_TYPE_TEXT )
-                        {
-                            m_StillBitmapID = g_UiMgr->LoadBitmap( "Still", xfs( "LORE/IMAGES/%s.xbmp", m_FileName ) );
-                        }
-                        else
-                        {
-                            m_StillBitmapID = g_UiMgr->LoadBitmap( "Still", xfs( "LORE/GALLERY/%s%d.xbmp", m_FileName, m_CurrItem+1 ) );
-                        }
-                    }
-                    m_pManager->RenderBitmap( m_StillBitmapID, r, XCOLOR_WHITE );
+                    m_StillBitmapID = g_UiMgr->LoadBitmap( "Still", xfs( "LORE/GALLERY/%s%d.xbmp", m_FileName, m_CurrItem+1 ) );
                 }
             }
+            m_pManager->RenderBitmap( m_StillBitmapID, r, xcolor( 255, 255, 255, static_cast<u8>( 255.0f * m_PreviewAmount ) ) );
         }
 
         if( IsTextBoxVisible )
@@ -487,7 +451,7 @@ void dlg_lore_menu::OnNavigate( ui_win* pWin, ui_navigation Code, s32 Presses, s
         }
         ui_dialog::OnNavigate( pWin, Code, Presses, Repeats, WrapX, WrapY );
     }
-    else if( m_State == DIALOG_STATE_ACTIVATE )
+    else if( (m_State == DIALOG_STATE_ACTIVATE) && (m_scaleCount == 0) )
     {
         // check for cycling images
         if ( m_CurrentType == LORE_TYPE_STILL )
@@ -513,6 +477,12 @@ void dlg_lore_menu::OnNavigate( ui_win* pWin, ui_navigation Code, s32 Presses, s
                         }
                     }
                     break;
+
+                    default:
+                    {
+                        return;
+                    }
+                    break;
                 }
 
                 // change the bitmap
@@ -535,7 +505,7 @@ void dlg_lore_menu::OnNotify( ui_notification const& Event )
     {
         if( Event.m_Type == ui_notification_type::ComboSelectionChanged )
         {
-            if( !s_Scaled && (m_State == DIALOG_STATE_ACTIVE) )
+            if( m_State == DIALOG_STATE_ACTIVE )
             {
                 PopulateLoreDetails( TRUE );
             }
@@ -549,15 +519,34 @@ void dlg_lore_menu::OnAccept( ui_win* pWin )
 {
     if ( m_State == DIALOG_STATE_ACTIVATE )
     {
-        if( (!m_bFullScreenMode) && (m_scaleCount == 0) )
+        if( m_scaleCount || m_bFullScreenMode || m_bBackgroundMovieSuspended )
         {
-            // go full screen
-            m_bFullScreenMode = TRUE;
-            xwstring navText(g_StringTableMgr( "ui", "IDS_NAV_BACK" ));
-            SetNavText( navText );
-            g_AudioMgr.Play("Select_Norm");
             return;
         }
+
+        if( (m_CurrentType == LORE_TYPE_VIDEO) || (m_CurrentType == LORE_TYPE_AUDIO) )
+        {
+            g_StateMgr.DisableBackgoundMovie();
+            m_bBackgroundMovieSuspended = TRUE;
+            if( !Movie.Open( m_FileName, FALSE, TRUE ) )
+            {
+                RestoreBackgroundMovie();
+                g_AudioMgr.Play( "InvalidEntry" );
+                return;
+            }
+        }
+        else if( (m_CurrentType == LORE_TYPE_STILL) || (m_CurrentType == LORE_TYPE_TEXT) )
+        {
+            m_bFullScreenMode = TRUE;
+        }
+        else
+        {
+            return;
+        }
+
+        SetNavText( g_StringTableMgr( "ui", "IDS_NAV_BACK" ) );
+        g_AudioMgr.Play( "Select_Norm" );
+        return;
     }
 
     if ( m_State == DIALOG_STATE_ACTIVE )
@@ -569,76 +558,32 @@ void dlg_lore_menu::OnAccept( ui_win* pWin )
             return;
         }
 
-        // handle lore item selection here!
-        if( pWin == m_pLoreButton[0] )
+        for( s32 i = 0; i < 5; i++ )
         {
-            if( m_pLoreButton[0]->GetBitmap() == m_LoreIconID[LORE_TYPE_UNKNOWN] )
+            ui_button* pButton = m_pLoreButton[i];
+            if( pWin != pButton )
+            {
+                continue;
+            }
+
+            const lore_entry* pEntry = g_LoreList.Find( pButton->GetData() );
+            if( !pEntry || pButton->GetBitmap() == m_LoreIconID[LORE_TYPE_UNKNOWN] )
             {
                 g_AudioMgr.Play( "InvalidEntry" );
                 return;
             }
 
-            g_AudioMgr.Play("Select_Norm");
-            m_pSelectedIcon = m_pLoreButton[0];
-            m_SelectedIndex = 0;
-            InitIconScaling( FALSE );
-            m_State = DIALOG_STATE_ACTIVATE;
-        }
-        else if( pWin == m_pLoreButton[1] )
-        {
-            if( m_pLoreButton[1]->GetBitmap() == m_LoreIconID[LORE_TYPE_UNKNOWN] )
-            {
-                g_AudioMgr.Play( "InvalidEntry" );
-                return;
-            }
+            m_pSelectedIcon = pButton;
+            m_CurrentType = pEntry->LoreType;
+            x_strcpy( m_FileName, pEntry->FileName );
+            x_strcpy( m_FullDesc, pEntry->FullDesc );
+            m_NumItems = pEntry->NumItems;
+            m_CurrItem = 0;
 
-            g_AudioMgr.Play("Select_Norm");
-            m_pSelectedIcon = m_pLoreButton[1];
-            m_SelectedIndex = 1;
-            InitIconScaling( FALSE );
+            g_AudioMgr.Play( "Select_Norm" );
             m_State = DIALOG_STATE_ACTIVATE;
-        }
-        else if( pWin == m_pLoreButton[2] )
-        {
-            if( m_pLoreButton[2]->GetBitmap() == m_LoreIconID[LORE_TYPE_UNKNOWN] )
-            {
-                g_AudioMgr.Play( "InvalidEntry" );
-                return;
-            }
-
-            g_AudioMgr.Play("Select_Norm");
-            m_pSelectedIcon = m_pLoreButton[2];
-            m_SelectedIndex = 2;
             InitIconScaling( FALSE );
-            m_State = DIALOG_STATE_ACTIVATE;
-        }
-        else if( pWin == m_pLoreButton[3] )
-        {
-            if( m_pLoreButton[3]->GetBitmap() == m_LoreIconID[LORE_TYPE_UNKNOWN] )
-            {
-                g_AudioMgr.Play( "InvalidEntry" );
-                return;
-            }
-
-            g_AudioMgr.Play("Select_Norm");
-            m_pSelectedIcon = m_pLoreButton[3];
-            m_SelectedIndex = 3;
-            InitIconScaling( FALSE );
-            m_State = DIALOG_STATE_ACTIVATE;
-        }
-        else if( pWin == m_pLoreButton[4] )
-        {
-            if( m_pLoreButton[4]->GetBitmap() == m_LoreIconID[LORE_TYPE_UNKNOWN] )
-            {
-                g_AudioMgr.Play( "InvalidEntry" );
-                return;
-            }
-
-            g_AudioMgr.Play("Select_Norm");
-            m_pSelectedIcon = m_pLoreButton[4];
-            m_SelectedIndex = 4;
-            InitIconScaling( FALSE );
-            m_State = DIALOG_STATE_ACTIVATE;
+            return;
         }
     }
 }
@@ -733,7 +678,7 @@ void dlg_lore_menu::OnUpdate ( ui_win* pWin, f32 DeltaTime )
     // scale window if necessary
     if( g_UiMgr->IsScreenScaling() )
     {
-        if( UpdateScreenScaling( DeltaTime ) == FALSE )
+        if( UpdateScreenScaling( DeltaTime ) == FALSE && m_pLoreSelect->GetItemCount() > 0 )
         {
             // turn on the controls
             m_pLoreMain      ->SetFlag( ui_win::WF_VISIBLE, TRUE );
@@ -749,7 +694,6 @@ void dlg_lore_menu::OnUpdate ( ui_win* pWin, f32 DeltaTime )
             irect Pos = m_pLoreSelect->GetPosition();
             Pos.Translate( 0, -8 );
             g_UiMgr->SetScreenHighlight( Pos );
-            //m_CurrHL = 0;
 
             // activate text
             m_pLoreLine1    ->SetFlag(ui_win::WF_VISIBLE, TRUE);
@@ -769,7 +713,7 @@ void dlg_lore_menu::OnUpdate ( ui_win* pWin, f32 DeltaTime )
     // update everything else
     ui_dialog::OnUpdate( pWin, DeltaTime );
 
-    if( !s_Scaled && (m_State == DIALOG_STATE_ACTIVE) )
+    if( m_State == DIALOG_STATE_ACTIVE )
     {
         // update highlight
         if( m_pLoreSelect->IsFocused() )
@@ -779,50 +723,25 @@ void dlg_lore_menu::OnUpdate ( ui_win* pWin, f32 DeltaTime )
             Pos.Translate( 0, -8 );
             g_UiMgr->SetScreenHighlight( Pos );
         }
-        else if( m_pLoreButton[0]->IsFocused() )
+        else
         {
-            highLight = 1;
-            g_UiMgr->SetScreenHighlight( m_pLoreMain->GetPosition() );
-            m_pSelectedIcon = m_pLoreButton[0];
-        }
-        else if( m_pLoreButton[1]->IsFocused() )
-        {
-            highLight = 2;
-            g_UiMgr->SetScreenHighlight( m_pLoreMain->GetPosition() );
-            m_pSelectedIcon = m_pLoreButton[1];
-        }
-        else if( m_pLoreButton[2]->IsFocused() )
-        {
-            highLight = 3;
-            g_UiMgr->SetScreenHighlight( m_pLoreMain->GetPosition() );
-            m_pSelectedIcon = m_pLoreButton[2];
-        }
-        else if( m_pLoreButton[3]->IsFocused() )
-        {
-            highLight = 4;
-            g_UiMgr->SetScreenHighlight( m_pLoreMain->GetPosition() );
-            m_pSelectedIcon = m_pLoreButton[3];
-        }
-        else if( m_pLoreButton[4]->IsFocused() )
-        {
-            highLight = 5;
-            g_UiMgr->SetScreenHighlight( m_pLoreMain->GetPosition() );
-            m_pSelectedIcon = m_pLoreButton[4];
+            for( s32 i = 0; i < 5; i++ )
+            {
+                if( m_pLoreButton[i]->IsFocused() )
+                {
+                    highLight = i + 1;
+                    m_pSelectedIcon = m_pLoreButton[i];
+                    g_UiMgr->SetScreenHighlight( m_pLoreMain->GetPosition() );
+                    break;
+                }
+            }
         }
     }
 
-    if( highLight != m_CurrHL )
+    if( highLight != -1 && highLight != m_CurrHL )
     {
         m_CurrHL = highLight;
-
-        if( highLight > 0 )
-        {
-            PopulateLoreDetails( FALSE );
-        }
-        else
-        {
-            PopulateLoreDetails( TRUE );
-        }
+        PopulateLoreDetails( highLight == 0 );
     }
 }
 
@@ -833,35 +752,20 @@ void dlg_lore_menu::InitIconScaling ( xbool ScaleDown )
     // scaling up or down
     m_bScaleDown  = ScaleDown;
 
-    const lore_entry* pSelectedEntry = NULL;
-    if( !m_bScaleDown )
-    {
-        pSelectedEntry = g_LoreList.Find( m_pSelectedIcon->GetData() );
-        ASSERT( pSelectedEntry );
-        if( !pSelectedEntry )
-        {
-            return;
-        }
-
-        // the opened item owns the playback state. Do not depend on a prior
-        // focus or hover update to establish its type
-        m_CurrentType = pSelectedEntry->LoreType;
-    }
+    // The preview bitmap sits two units inside its frame.
+    irect IconFrame( 0, 0, m_pSelectedIcon->GetWidth(), m_pSelectedIcon->GetHeight() );
+    m_pSelectedIcon->LocalToScreen( IconFrame );
+    IconFrame.Inflate( 2, 2 );
 
     // store requested frame size
     if( m_bScaleDown )
     {
-        m_FadeLevel = 205;
-        m_RequestedPos.Set( 0, 0, 64, 64 );
-        m_pSelectedIcon->LocalToScreen( m_RequestedPos );
+        m_PreviewAmount = 1.0f;
+        m_RequestedPos = IconFrame;
         
         m_StartPos = m_DrawPos;
-        m_DrawPos = m_StartPos;
-        m_TimeOut = 0.0f;
 
-        // restart background movie
-        Movie.Close();
-        g_StateMgr.EnableBackgroundMovie();
+        RestoreBackgroundMovie();
 
         // turn off textbox (if any)
         m_pTextBox->SetFlag( ui_win::WF_VISIBLE, FALSE );
@@ -876,10 +780,6 @@ void dlg_lore_menu::InitIconScaling ( xbool ScaleDown )
         m_pLoreLine2   ->SetFlag(ui_win::WF_VISIBLE, TRUE);
         m_pLoreLine3   ->SetFlag(ui_win::WF_VISIBLE, TRUE);
 
-        // goto previous control
-        GotoControl( m_pSelectedIcon );
-        s_Scaled = FALSE;
-
         for( s32 i = 0; i < 5; i++ )
         {
             m_pLoreButton[i]->SetFlag( ui_win::WF_DISABLED, FALSE );
@@ -887,24 +787,21 @@ void dlg_lore_menu::InitIconScaling ( xbool ScaleDown )
     }
     else
     {
-        s_Scaled = TRUE;
+        m_PreviewAmount = 0.0f;
 
-        m_FadeLevel = 0;
-    
-        // TODO: GS: Do it better :L
-        const f32 virtHW = 122.5f;
-        const f32 virtHH = 107.0f;
-        const f32 virtYO = 72.5f;
+        // center the preview above the description in dialog coordinates
+        const s32 PreviewWidth  = 244;
+        const s32 PreviewHeight = 213;
+        const s32 PreviewGap    = 6;
 
-        s32 const cx = 256;
-        s32 const cy = 224;
-        m_RequestedPos = irect( cx - static_cast<s32>( virtHW ),
-                                cy - static_cast<s32>( virtHH + virtYO ),
-                                cx + static_cast<s32>( virtHW ),
-                                cy + static_cast<s32>( virtHH - virtYO ) );
+        const irect& Description = m_pTextBox->GetPosition();
+        const s32    Left        = Description.l + (Description.GetWidth() - PreviewWidth) / 2;
+        const s32    Top         = Description.t - PreviewGap - PreviewHeight;
 
-        m_StartPos.Set( 0, 0, 64, 64 );
-        m_pSelectedIcon->LocalToScreen( m_StartPos );
+        m_RequestedPos.Set( Left, Top, Left + PreviewWidth, Top + PreviewHeight );
+        LocalToScreen( m_RequestedPos );
+
+        m_StartPos = IconFrame;
         m_DrawPos = m_StartPos;
         m_pSelectedIcon->SetFlag( ui_win::WF_VISIBLE, FALSE );
 
@@ -919,13 +816,10 @@ void dlg_lore_menu::InitIconScaling ( xbool ScaleDown )
         // disable the highlight
         g_UiMgr->DisableScreenHighlight();
 
-        // set filename for still 
+        // load the selected still
         if( (m_CurrentType == LORE_TYPE_STILL) || (m_CurrentType == LORE_TYPE_TEXT) )
         {
             g_UiMgr->UnloadBitmap( "Still" );
-            m_NumItems = pSelectedEntry->NumItems;
-            m_CurrItem = 0;
-            x_strcpy( m_FileName, pSelectedEntry->FileName );
             if( m_NumItems > 1 )
             {
                 m_StillBitmapID = g_UiMgr->LoadBitmap( "Still", xfs( "LORE/GALLERY/%s%d.xbmp", m_FileName, m_CurrItem+1 ) );
@@ -942,18 +836,11 @@ void dlg_lore_menu::InitIconScaling ( xbool ScaleDown )
     m_scaleCount = 0.3f; // time to scale in seconds
     m_scaleAngle = 180.0f / m_scaleCount;
 
-    m_DiffPos.t = static_cast<s32>( (m_RequestedPos.t - m_DrawPos.t) / 2.0f );
-    m_DiffPos.l = static_cast<s32>( (m_RequestedPos.l - m_DrawPos.l) / 2.0f );
-    m_DiffPos.b = static_cast<s32>( (m_RequestedPos.b - m_DrawPos.b) / 2.0f );
-    m_DiffPos.r = static_cast<s32>( (m_RequestedPos.r - m_DrawPos.r) / 2.0f );
-
-    m_TotalMoved.Set( 0, 0, 0, 0 );
-    
     // turn screen on
     m_bScreenIsOn = TRUE;
 
     // play scaling sound
-    if( m_DiffPos.b > 0 )
+    if( m_RequestedPos.b > m_StartPos.b )
     {
         g_AudioMgr.Play( "ResizeLarge" ); 
     }
@@ -981,32 +868,33 @@ xbool dlg_lore_menu::UpdateIconScaling( f32 DeltaTime )
 
             if( m_bScaleDown )
             {
-                m_FadeLevel = 0;
+                m_PreviewAmount = 0.0f;
                 m_bScreenIsOn = FALSE;
                 m_State = DIALOG_STATE_ACTIVE;
                 m_pSelectedIcon->SetFlag( ui_win::WF_VISIBLE, TRUE );
+                GotoControl( m_pSelectedIcon );
+                xwstring navText( g_StringTableMgr( "ui", "IDS_NAV_SELECT" ) );
+                navText += g_StringTableMgr( "ui", "IDS_NAV_BACK" );
+                SetNavText( navText );
 
                 // re-enable vault selector
                 m_pLoreSelect->SetFlag( ui_win::WF_DISABLED, FALSE );
             }
             else
             {
-                m_FadeLevel = 205;
-
-                // get the lore description
-                const lore_entry* Entry = g_LoreList.Find( m_pSelectedIcon->GetData() );
-                ASSERT( Entry );
+                m_PreviewAmount = 1.0f;
 
                 // what type of lore item do we have
-                switch( Entry->LoreType )
+                switch( m_CurrentType )
                 {
                     case LORE_TYPE_VIDEO:
                     case LORE_TYPE_AUDIO:
                     {
-                        // set filename
-                        x_strcpy( m_FileName, Entry->FileName );
-                        // set timeout
-                        m_TimeOut = 0.5f;
+                        const char* pAction = (m_CurrentType == LORE_TYPE_VIDEO) ? "IDS_NAV_PLAY_MOVIE" : "IDS_NAV_SELECT";
+                        xwstring navText( g_StringTableMgr( "ui", pAction ) );
+                        navText += g_StringTableMgr( "ui", "IDS_NAV_BACK" );
+                        SetNavText( navText );
+                        m_pManager->SetFocusWindow( m_UserID, this );
                     }
                     break;
 
@@ -1023,8 +911,7 @@ xbool dlg_lore_menu::UpdateIconScaling( f32 DeltaTime )
                         m_pTextBox->SetFlag( ui_win::WF_VISIBLE, TRUE );
                         m_pTextBox->SetFlag( ui_win::WF_DISABLED, FALSE );
                         m_pTextBox->SetActive( TRUE );
-                        x_strcpy( m_FullDesc, Entry->FullDesc );
-                        if( Entry->NumItems > 1 )
+                        if( m_NumItems > 1 )
                         {
                             m_pTextBox->SetLabel( g_StringTableMgr( "lore", xfs( "%s_%d", m_FullDesc, m_CurrItem+1 ) ) );
                         }
@@ -1042,63 +929,48 @@ xbool dlg_lore_menu::UpdateIconScaling( f32 DeltaTime )
         {
             f32 const ScaleCurve = x_cos( DEG_TO_RAD( m_scaleAngle * m_scaleCount ) );
 
-            m_TotalMoved.t = m_DiffPos.t + static_cast<s32>(  m_DiffPos.t * ScaleCurve  );
-            m_TotalMoved.l = m_DiffPos.l + static_cast<s32>(  m_DiffPos.l * ScaleCurve  );
-            m_TotalMoved.r = m_DiffPos.r + static_cast<s32>(  m_DiffPos.r * ScaleCurve  );
-            m_TotalMoved.b = m_DiffPos.b + static_cast<s32>(  m_DiffPos.b * ScaleCurve  );
-
-            m_DrawPos.t = m_StartPos.t + m_TotalMoved.t;
-            m_DrawPos.l = m_StartPos.l + m_TotalMoved.l;
-            m_DrawPos.r = m_StartPos.r + m_TotalMoved.r;
-            m_DrawPos.b = m_StartPos.b + m_TotalMoved.b;
-
-            // Use the same curve for the preview size and the background fade.
-            f32 const FadeProgress = 0.5f * (1.0f + ScaleCurve);
-            if( m_bScaleDown)
-            {
-                m_FadeLevel = static_cast<u8>( 205.0f * (1.0f - FadeProgress) );
-            }
-            else
-            {
-                m_FadeLevel = static_cast<u8>( 205.0f * FadeProgress );
-            }
+            f32 const Progress = 0.5f * (1.0f + ScaleCurve);
+            m_DrawPos.l = static_cast<s32>( x_round( m_StartPos.l + (m_RequestedPos.l - m_StartPos.l) * Progress, 1.0f ) );
+            m_DrawPos.t = static_cast<s32>( x_round( m_StartPos.t + (m_RequestedPos.t - m_StartPos.t) * Progress, 1.0f ) );
+            m_DrawPos.r = static_cast<s32>( x_round( m_StartPos.r + (m_RequestedPos.r - m_StartPos.r) * Progress, 1.0f ) );
+            m_DrawPos.b = static_cast<s32>( x_round( m_StartPos.b + (m_RequestedPos.b - m_StartPos.b) * Progress, 1.0f ) );
+            m_PreviewAmount = m_bScaleDown ? 1.0f - Progress : Progress;
 
             // still more to do!
             return TRUE;
-        }
-    }
-    else
-    {
-        // update movie timeout
-        if( m_TimeOut )
-        {
-            m_TimeOut -= DeltaTime;
-
-            if (m_TimeOut <= 0)
-            {
-                // shut down background movie
-                g_StateMgr.DisableBackgoundMovie();
-                // open lore movie (or sound file, or text)
-                Movie.Open(m_FileName, FALSE, TRUE);
-                // reset timeout
-                m_TimeOut = 0;
-            }
         }
     }
 
     // we're done!
     return FALSE;
 }
+
+//==============================================================================
+
+void dlg_lore_menu::RestoreBackgroundMovie( void )
+{
+    if( m_bBackgroundMovieSuspended )
+    {
+        Movie.Close();
+        g_StateMgr.EnableBackgroundMovie();
+        m_bBackgroundMovieSuspended = FALSE;
+    }
+}
+
 //==============================================================================
 
 void dlg_lore_menu::PopulateLoreDetails( xbool bVaultDetails )
 {
+    if( m_pLoreSelect->GetSelection() == -1 )
+    {
+        return;
+    }
+
     if( bVaultDetails )
     {
         player_profile& Profile = g_StateMgr.GetActiveProfile( 0 );
-        map_entry* pEntry = reinterpret_cast<map_entry*>( m_pLoreSelect->GetSelectedItemData() );
-
-        lore_vault* m_pSelectedVault = g_LoreList.GetVaultByMapID( pEntry->GetMapID(), m_VaultIndex );
+        const lore_vault* pVault = reinterpret_cast<const lore_vault*>( m_pLoreSelect->GetSelectedItemData() );
+        m_VaultIndex = static_cast<s32>( m_pLoreSelect->GetSelectedItemData( 1 ) );
 
         u32 Count = 0;
         for( s32 i=0; i<NUM_PER_VAULT; i++ )
@@ -1110,26 +982,18 @@ void dlg_lore_menu::PopulateLoreDetails( xbool bVaultDetails )
 #endif
             {
                 // set the bitmap based on the lore type            
-                m_pLoreButton[i]->SetBitmap( m_LoreIconID[ g_LoreList.GetType( m_pSelectedVault->LoreID[i] ) ] );
-                m_pLoreButton[i]->SetData( m_pSelectedVault->LoreID[i] );
+                m_pLoreButton[i]->SetBitmap( m_LoreIconID[ g_LoreList.GetType( pVault->LoreID[i] ) ] );
+                m_pLoreButton[i]->SetData( pVault->LoreID[i] );
                 Count++;
             }
             else
             {
                 m_pLoreButton[i]->SetBitmap( m_LoreIconID[LORE_TYPE_UNKNOWN] );
-                m_pLoreButton[i]->SetData( m_pSelectedVault->LoreID[i] );
+                m_pLoreButton[i]->SetData( pVault->LoreID[i] );
             }
         }
 
-        xwstring DisplayName;
-        if( DecodeFontText( pEntry->GetDisplayName(), DisplayName ) )
-        {
-            m_pLoreLine1->SetLabel( DisplayName );
-        }
-        else
-        {
-            x_DebugMsg( "Lore menu: invalid UTF-8 map name for ID %d.\n", pEntry->GetMapID() );
-        }
+        m_pLoreLine1->SetLabel( m_pLoreSelect->GetSelectedItemLabel() );
 
         xwstring LevelCount( g_StringTableMgr( "ui", "IDS_LEVEL" ) );
         LevelCount += xwstring( "   : " );
@@ -1141,9 +1005,11 @@ void dlg_lore_menu::PopulateLoreDetails( xbool bVaultDetails )
         OverallCount += xwstring( xfs( "%d/90", Profile.GetTotalLoreAcquired() ) );
         m_pLoreLine3->SetLabel( OverallCount );
 
-        //xwstring navText(g_StringTableMgr( "ui", "IDS_NAV_CYCLE_VAULT" ));
-        //navText += g_StringTableMgr( "ui", "IDS_NAV_BACK" );
-        xwstring navText(g_StringTableMgr( "ui", "IDS_NAV_SELECT" ));
+        xwstring navText;
+        if( m_pLoreSelect->GetItemCount() > 1 )
+        {
+            navText += g_StringTableMgr( "ui", "IDS_NAV_CYCLE_VAULT" );
+        }
         navText += g_StringTableMgr( "ui", "IDS_NAV_BACK" );
         SetNavText( navText );
     }
@@ -1151,19 +1017,19 @@ void dlg_lore_menu::PopulateLoreDetails( xbool bVaultDetails )
     {
         // get the lore info
         const lore_entry* pLoreEntry = g_LoreList.Find( m_pSelectedIcon->GetData() );
-        ASSERT( pLoreEntry );
-
-        // update details text based on selected icon
         const xwchar* pLoreText;
 
+        if( !pLoreEntry )
+        {
+            pLoreText = g_StringTableMgr( "ui", "IDS_NULL" );
+        }
 #if defined (mbillington) || (jhowa) || (shird)
-        if( 1 )
+        else
+        {
+            pLoreText = g_StringTableMgr( "lore", pLoreEntry->ShortDesc );
+        }
 #else
-        // get the active profile
-        player_profile& Profile = g_StateMgr.GetActiveProfile( 0 );
-
-        if( Profile.GetLoreAcquired( m_VaultIndex, m_CurrHL-1 ) )
-#endif
+        else if( g_StateMgr.GetActiveProfile( 0 ).GetLoreAcquired( m_VaultIndex, m_CurrHL-1 ) )
         {
             pLoreText = g_StringTableMgr( "lore", pLoreEntry->ShortDesc );
         }
@@ -1171,6 +1037,7 @@ void dlg_lore_menu::PopulateLoreDetails( xbool bVaultDetails )
         {
             pLoreText = g_StringTableMgr( "lore", pLoreEntry->Clue );
         }
+#endif
 
         ui_font* pFont      = g_UiMgr->GetFont( "small" );
         xwstring Wrapped;

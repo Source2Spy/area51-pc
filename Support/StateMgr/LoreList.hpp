@@ -66,6 +66,7 @@ public:
     const char*         GetFileName             ( s32 LoreID );
     lore_entry*         GetByIndex              ( s32 Index );
     const xwchar*       GetLoreName             ( s32 Index );
+    lore_vault*         FindVaultByMapID        ( s32 MapID, s32& Index );
     lore_vault*         GetVaultByMapID         ( s32 MapID, s32& Index );
     lore_vault*         GetVaultByLoreID        ( s32 LoreID, s32& Index, s32& LoreIndex );
     s32                 GetLoreIDByVault        ( lore_vault *pVault, s32 Index);

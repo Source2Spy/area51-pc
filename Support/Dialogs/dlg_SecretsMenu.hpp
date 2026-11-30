@@ -98,8 +98,6 @@ protected:
     irect                   m_DrawPos;
     irect                   m_RequestedPos;
     irect                   m_StartPos;
-    irect                   m_DiffPos;
-    irect                   m_TotalMoved;
     f32                     m_scaleX;
     f32                     m_scaleY;
     f32                     m_totalX;
@@ -110,18 +108,13 @@ protected:
     ui_button*              m_pSelectedIcon;
 
     // secrets list related
-    s32                     m_SelectedIndex;
-    //secrets_vault*          m_pSelectedVault;
-    //s32                     m_VaultIndex;
     char                    m_FileName[32];
     char                    m_FullDesc[32];
-    s32                     m_NumItems;
-    s32                     m_CurrItem;
+    secret_type             m_CurrentType;
     s32                     m_StillBitmapID;
 
     // fade controls
-    u8                      m_FadeLevel;
-    f32                     m_TimeOut;
+    f32                     m_PreviewAmount;
 };
 
 //==============================================================================

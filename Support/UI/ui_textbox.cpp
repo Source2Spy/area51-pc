@@ -22,7 +22,7 @@
 
 #define SPACE_TOP       4
 #define SPACE_BOTTOM    4
-#define TEXT_OFFSET     -2
+#define SCROLLBAR_WIDTH 14
 
 //==============================================================================
 //  REGISTRATION
@@ -86,14 +86,21 @@ void ui_textbox::SetLabel( const xwstring& Text )
 {
     // Create wordwrap string
     irect r = m_Position;
-    r.r -= 13;
+    r.r -= SCROLLBAR_WIDTH;
     r.Deflate( 4, 4 );
     xwstring Wrapped;
     m_pManager->WordWrapString( m_Font, r, Text, Wrapped );
 
     m_Label  = Wrapped;
-    m_pManager->TextSize( m_Font, m_TextRect, static_cast<const xwchar*>( m_Label ), -1 );
-    m_nLines = m_TextRect.GetHeight() / m_LineHeight;
+    // Scroll in wrapped lines, not multiples of a rounded font height.
+    m_nLines = m_Label.IsEmpty() ? 0 : 1;
+    for( s32 i = 0; i < m_Label.GetLength(); i++ )
+    {
+        if( m_Label[i] == '\n' )
+        {
+            m_nLines++;
+        }
+    }
     m_iFirstVisibleLine = 0;
 }
 
@@ -107,7 +114,7 @@ void ui_textbox::Render( s32 ox, s32 oy )
         // Calculate rectangle
         irect   r;
         r.Set( (m_Position.l+ox), (m_Position.t+oy), (m_Position.r+ox), (m_Position.b+oy) );
-        r.r -= 14;
+        r.r -= SCROLLBAR_WIDTH;
 
         // Render background color
         irect   rb = r;
@@ -347,7 +354,7 @@ xbool ui_textbox::SetFirstVisibleLine( s32 FirstVisibleLine )
 
 void ui_textbox::UpdateScrollBar( void )
 {
-    irect Bounds( GetWidth() - 14, 0, GetWidth(), GetHeight() );
+    irect Bounds( GetWidth() - SCROLLBAR_WIDTH, 0, GetWidth(), GetHeight() );
     LocalToScreen( Bounds );
     m_ScrollBar.SetBounds( Bounds );
     m_ScrollBar.SetRange( m_nLines, m_nVisibleLines, m_iFirstVisibleLine );

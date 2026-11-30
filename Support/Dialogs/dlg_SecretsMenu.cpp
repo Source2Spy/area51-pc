@@ -23,7 +23,6 @@
 #include "StringMgr/StringMgr.hpp"
 #include "StateMgr/MapList.hpp"
 #include "StateMgr/SecretList.hpp"
-#include "MoviePlayer/MoviePlayer.hpp"
 
 //==============================================================================
 //  FORWARD DECLARATIONS
@@ -90,9 +89,6 @@ ui_manager::dialog_tem SecretsMenuDialog =
 
 //==============================================================================
 
-static xbool s_Scaled = FALSE;
-
-//==============================================================================
 //  REGISTRATION
 //==============================================================================
 
@@ -146,7 +142,6 @@ xbool dlg_secrets_menu::Create( s32                        UserID,
     Success = ui_dialog::Create( UserID, pManager, pDialogTem, Position, pParent, Flags );
 
     m_CurrHL = 0;
-    s_Scaled = FALSE;
 
     // load bitmaps
     m_SecretsIconID[SECRET_TYPE_VIDEO]   = g_UiMgr->LoadBitmap( "SecretsVideo",  "LORE/INTERFACE/UI_LOREVIDEO.XBMP"   );  // TODO: get some new bitmaps
@@ -247,7 +242,6 @@ xbool dlg_secrets_menu::Create( s32                        UserID,
     m_scaleCount  = 0.0f;
     m_bScreenIsOn = FALSE;
     m_bScaleDown  = FALSE;
-    m_TimeOut     = 0.0f;
 
     // get the active player profile
     player_profile& Profile = g_StateMgr.GetActiveProfile( 0 );
@@ -353,7 +347,7 @@ void dlg_secrets_menu::Render( s32 ox, s32 oy )
     if( m_bScreenIsOn )
     {
         irect const UserBounds = g_UiMgr->GetUserBounds( m_UserID );
-        g_UiMgr->RenderRect( UserBounds, xcolor( 0, 0, 0, m_FadeLevel ), FALSE );
+        g_UiMgr->RenderRect( UserBounds, xcolor( 0, 0, 0, static_cast<u8>( 205.0f * m_PreviewAmount ) ), FALSE );
     }
 
     // render the popup screen (if any)
@@ -362,26 +356,16 @@ void dlg_secrets_menu::Render( s32 ox, s32 oy )
         // render border
         g_UiMgr->RenderRect( m_DrawPos, xcolor(255,252,204,255), FALSE );
 
-        // render movie/button bitmap
-        if( m_TimeOut || (m_scaleCount && m_bScaleDown) )
-        { 
-            irect r = m_DrawPos;
-            r.t += 2;
-            r.l += 2;
-            r.b -= 2;
-            r.r -= 2;
+        irect r = m_DrawPos;
+        r.Deflate( 2, 2 );
 
+        if( m_PreviewAmount < 1.0f )
+        {
             m_pManager->RenderBitmap( m_pSelectedIcon->GetBitmap(), r, xcolor(255,252,204,255) );
         }
-        else
+        if( m_PreviewAmount > 0.0f )
         {
-            irect r = m_DrawPos;
-            r.t += 2;
-            r.l += 2;
-            r.b -= 2;
-            r.r -= 2;
-
-            m_pManager->RenderBitmap( m_StillBitmapID, r, XCOLOR_WHITE );
+            m_pManager->RenderBitmap( m_StillBitmapID, r, xcolor( 255, 255, 255, static_cast<u8>( 255.0f * m_PreviewAmount ) ) );
         }
 
         if( IsTextBoxVisible )
@@ -425,7 +409,7 @@ void dlg_secrets_menu::OnNotify( ui_notification const& Event )
     {
         if( Event.m_Type == ui_notification_type::ComboSelectionChanged )
         {
-            if( !s_Scaled && (m_State == DIALOG_STATE_ACTIVE) )
+            if( m_State == DIALOG_STATE_ACTIVE )
             {
                 PopulateSecretsDetails( TRUE );
             }
@@ -437,8 +421,6 @@ void dlg_secrets_menu::OnNotify( ui_notification const& Event )
 
 void dlg_secrets_menu::OnAccept( ui_win* pWin )
 {
-    (void)pWin;
-
     if ( m_State == DIALOG_STATE_ACTIVE )
     {
         if( pWin == m_pSecretsSelect )
@@ -447,94 +429,45 @@ void dlg_secrets_menu::OnAccept( ui_win* pWin )
             return;
         }
 
-        // handle secrets item selection here!
-        if( pWin == m_pSecretsButton[0] )
+        for( s32 i = 0; i < 5; i++ )
         {
-            if( m_pSecretsButton[0]->GetBitmap() == m_SecretsIconID[SECRET_TYPE_UNKNOWN] )
+            ui_button* pButton = m_pSecretsButton[i];
+            if( pWin != pButton )
+            {
+                continue;
+            }
+
+            const secret_entry* pEntry = g_SecretList.GetByIndex( pButton->GetData() );
+            if( !pEntry || pButton->GetBitmap() == m_SecretsIconID[SECRET_TYPE_UNKNOWN] )
             {
                 g_AudioMgr.Play( "InvalidEntry" );
                 return;
             }
 
-            g_AudioMgr.Play("Select_Norm");
-            m_pSelectedIcon = m_pSecretsButton[0];
-            m_SelectedIndex = 0;
-            InitIconScaling( FALSE );
-            m_State = DIALOG_STATE_ACTIVATE;
-        }
-        else if( pWin == m_pSecretsButton[1] )
-        {
-            if( m_pSecretsButton[1]->GetBitmap() == m_SecretsIconID[SECRET_TYPE_UNKNOWN] )
-            {
-                g_AudioMgr.Play( "InvalidEntry" );
-                return;
-            }
+            m_pSelectedIcon = pButton;
+            m_CurrentType = pEntry->SecretType;
+            x_strcpy( m_FileName, pEntry->FileName );
+            x_strcpy( m_FullDesc, pEntry->FullDesc );
 
-            g_AudioMgr.Play("Select_Norm");
-            m_pSelectedIcon = m_pSecretsButton[1];
-            m_SelectedIndex = 1;
-            InitIconScaling( FALSE );
+            g_AudioMgr.Play( "Select_Norm" );
             m_State = DIALOG_STATE_ACTIVATE;
-        }
-        else if( pWin == m_pSecretsButton[2] )
-        {
-            if( m_pSecretsButton[2]->GetBitmap() == m_SecretsIconID[SECRET_TYPE_UNKNOWN] )
-            {
-                g_AudioMgr.Play( "InvalidEntry" );
-                return;
-            }
-
-            g_AudioMgr.Play("Select_Norm");
-            m_pSelectedIcon = m_pSecretsButton[2];
-            m_SelectedIndex = 2;
             InitIconScaling( FALSE );
-            m_State = DIALOG_STATE_ACTIVATE;
-        }
-        else if( pWin == m_pSecretsButton[3] )
-        {
-            if( m_pSecretsButton[3]->GetBitmap() == m_SecretsIconID[SECRET_TYPE_UNKNOWN] )
-            {
-                g_AudioMgr.Play( "InvalidEntry" );
-                return;
-            }
-
-            g_AudioMgr.Play("Select_Norm");
-            m_pSelectedIcon = m_pSecretsButton[3];
-            m_SelectedIndex = 3;
-            InitIconScaling( FALSE );
-            m_State = DIALOG_STATE_ACTIVATE;
-        }
-        else if( pWin == m_pSecretsButton[4] )
-        {
-            if( m_pSecretsButton[4]->GetBitmap() == m_SecretsIconID[SECRET_TYPE_UNKNOWN] )
-            {
-                g_AudioMgr.Play( "InvalidEntry" );
-                return;
-            }
-
-            g_AudioMgr.Play("Select_Norm");
-            m_pSelectedIcon = m_pSecretsButton[4];
-            m_SelectedIndex = 4;
-            InitIconScaling( FALSE );
-            m_State = DIALOG_STATE_ACTIVATE;
+            return;
         }
     }
     else if( m_State == DIALOG_STATE_ACTIVATE )
     {
         if( m_scaleCount == 0 )
         {
-            const secret_entry* Entry = g_SecretList.GetByIndex( m_pSelectedIcon->GetData() );
-            ASSERT( Entry );
-
             // if this is a movie, then play it
-            if( Entry->SecretType == SECRET_TYPE_VIDEO )
+            if( m_CurrentType == SECRET_TYPE_VIDEO )
             {
                 g_StateMgr.RequestSimpleMovie( SelectBestClip(m_FileName) );
                 InitIconScaling( TRUE );
             }
 
             // if this is cheat activate it?
-            if( Entry->SecretType == SECRET_TYPE_CHEAT )
+            if( m_CurrentType == SECRET_TYPE_CHEAT )
             {
                 // activate/deactivate cheat here???
             }
@@ -568,6 +501,7 @@ void dlg_secrets_menu::OnCancel( ui_win* pWin )
         {
             // exit sub menu / movie player
             InitIconScaling( TRUE );
+            g_AudioMgr.Play("Backup");
         }
         break;
     }
@@ -643,7 +577,7 @@ void dlg_secrets_menu::OnUpdate ( ui_win* pWin, f32 DeltaTime )
     // update everything else
     ui_dialog::OnUpdate( pWin, DeltaTime );
 
-    if( !s_Scaled && (m_State == DIALOG_STATE_ACTIVE) )
+    if( m_State == DIALOG_STATE_ACTIVE )
     {
         // update highlight
         if( m_pSecretsSelect->IsFocused() )
@@ -653,53 +587,25 @@ void dlg_secrets_menu::OnUpdate ( ui_win* pWin, f32 DeltaTime )
             Pos.Translate( 0, -8 );
             g_UiMgr->SetScreenHighlight( Pos );
         }
-        else if( m_pSecretsButton[0]->IsFocused() )
+        else
         {
-            highLight = 1;
-            g_UiMgr->SetScreenHighlight( m_pSecretsMain->GetPosition() );
-            m_pSelectedIcon = m_pSecretsButton[0];
-        }
-        else if( m_pSecretsButton[1]->IsFocused() )
-        {
-            highLight = 2;
-            g_UiMgr->SetScreenHighlight( m_pSecretsMain->GetPosition() );
-            m_pSelectedIcon = m_pSecretsButton[1];
-        }
-        else if( m_pSecretsButton[2]->IsFocused() )
-        {
-            highLight = 3;
-            g_UiMgr->SetScreenHighlight( m_pSecretsMain->GetPosition() );
-            m_pSelectedIcon = m_pSecretsButton[2];
-        }
-        else if( m_pSecretsButton[3]->IsFocused() )
-        {
-            highLight = 4;
-            g_UiMgr->SetScreenHighlight( m_pSecretsMain->GetPosition() );
-            m_pSelectedIcon = m_pSecretsButton[3];
-        }
-        else if( m_pSecretsButton[4]->IsFocused() )
-        {
-            highLight = 5;
-            g_UiMgr->SetScreenHighlight( m_pSecretsMain->GetPosition() );
-            m_pSelectedIcon = m_pSecretsButton[4];
+            for( s32 i = 0; i < 5; i++ )
+            {
+                if( m_pSecretsButton[i]->IsFocused() )
+                {
+                    highLight = i + 1;
+                    m_pSelectedIcon = m_pSecretsButton[i];
+                    g_UiMgr->SetScreenHighlight( m_pSecretsMain->GetPosition() );
+                    break;
+                }
+            }
         }
     }
 
-    if( highLight != -1 )
+    if( highLight != -1 && highLight != m_CurrHL )
     {
-        if( highLight != m_CurrHL )
-        {
-            m_CurrHL = highLight;
-
-            if( highLight > 0 )
-            {
-                PopulateSecretsDetails( FALSE );
-            }
-            else
-            {
-                PopulateSecretsDetails( TRUE );
-            }
-        }
+        m_CurrHL = highLight;
+        PopulateSecretsDetails( highLight == 0 );
     }
 }
 
@@ -710,20 +616,18 @@ void dlg_secrets_menu::InitIconScaling ( xbool ScaleDown )
     // scaling up or down
     m_bScaleDown  = ScaleDown;
 
+    // The preview bitmap sits two units inside its frame.
+    irect IconFrame( 0, 0, m_pSelectedIcon->GetWidth(), m_pSelectedIcon->GetHeight() );
+    m_pSelectedIcon->LocalToScreen( IconFrame );
+    IconFrame.Inflate( 2, 2 );
+
     // store requested frame size
     if( m_bScaleDown )
     {
-        m_FadeLevel = 205;
-        m_RequestedPos.Set( 0, 0, 64, 64 );
-        m_pSelectedIcon->LocalToScreen( m_RequestedPos );
+        m_PreviewAmount = 1.0f;
+        m_RequestedPos = IconFrame;
 
         m_StartPos = m_DrawPos;
-        m_DrawPos = m_StartPos;
-        m_TimeOut = 0.0f;
-
-        // restart background movie
-        Movie.Close();
-        g_StateMgr.EnableBackgroundMovie();
 
         // turn off textbox (if any)
         m_pTextBox->SetFlag( ui_win::WF_VISIBLE, FALSE );
@@ -737,39 +641,31 @@ void dlg_secrets_menu::InitIconScaling ( xbool ScaleDown )
         m_pSecretsLine2   ->SetFlag(ui_win::WF_VISIBLE, TRUE);
         m_pSecretsLine3   ->SetFlag(ui_win::WF_VISIBLE, TRUE);
 
-        xwstring navText(g_StringTableMgr( "ui", "IDS_NAV_SELECT" ));
-        navText += g_StringTableMgr( "ui", "IDS_NAV_BACK" );
-        SetNavText( navText );
-
-        // goto previous control
-        GotoControl( m_pSelectedIcon );
-        s_Scaled = FALSE;
-        
         for( s32 i = 0; i < 5; i++ )
         {
-            m_pSecretsButton[i]->SetFlag( ui_win::WF_DISABLED, FALSE );
+            if( m_pSecretsButton[i] == m_pSelectedIcon || m_pSecretsButton[i]->GetFlags( ui_win::WF_VISIBLE ) )
+            {
+                m_pSecretsButton[i]->SetFlag( ui_win::WF_DISABLED, FALSE );
+            }
         }        
     }
     else
     {
-        s_Scaled = TRUE;
+        m_PreviewAmount = 0.0f;
 
-        m_FadeLevel = 0;
+        // center the preview above the description in dialog coordinates
+        const s32 PreviewWidth  = 244;
+        const s32 PreviewHeight = 213;
+        const s32 PreviewGap    = 6;
 
-        // TODO: GS: Do it better :L
-        const f32 virtHW = 122.5f;
-        const f32 virtHH = 107.0f;
-        const f32 virtYO = 72.5f;
+        const irect& Description = m_pTextBox->GetPosition();
+        const s32    Left        = Description.l + (Description.GetWidth() - PreviewWidth) / 2;
+        const s32    Top         = Description.t - PreviewGap - PreviewHeight;
 
-        s32 const cx = 256;
-        s32 const cy = 224;
-        m_RequestedPos = irect( cx - static_cast<s32>( virtHW ),
-                                cy - static_cast<s32>( virtHH + virtYO ),
-                                cx + static_cast<s32>( virtHW ),
-                                cy + static_cast<s32>( virtHH - virtYO ) );
+        m_RequestedPos.Set( Left, Top, Left + PreviewWidth, Top + PreviewHeight );
+        LocalToScreen( m_RequestedPos );
 
-        m_StartPos.Set( 0, 0, 64, 64 );
-        m_pSelectedIcon->LocalToScreen( m_StartPos );
+        m_StartPos = IconFrame;
         m_DrawPos = m_StartPos;
         m_pSelectedIcon->SetFlag( ui_win::WF_VISIBLE, FALSE );
 
@@ -784,16 +680,8 @@ void dlg_secrets_menu::InitIconScaling ( xbool ScaleDown )
         // disable the highlight
         g_UiMgr->DisableScreenHighlight();
 
-        // set filename for still
-        const secret_entry* PreEntry = g_SecretList.GetByIndex( m_pSelectedIcon->GetData() );
-        if( PreEntry )
-        {
-            g_UiMgr->UnloadBitmap( "Still" );
-            m_NumItems = 1;
-            m_CurrItem = 0;
-            x_strcpy( m_FileName, PreEntry->FileName );
-            m_StillBitmapID = g_UiMgr->LoadBitmap( "Still", xfs( "LORE/SECRETS/%s.xbmp", m_FileName ) );
-        }
+        g_UiMgr->UnloadBitmap( "Still" );
+        m_StillBitmapID = g_UiMgr->LoadBitmap( "Still", xfs( "LORE/SECRETS/%s.xbmp", m_FileName ) );
     }
 
     
@@ -801,18 +689,11 @@ void dlg_secrets_menu::InitIconScaling ( xbool ScaleDown )
     m_scaleCount = 0.3f; // time to scale in seconds
     m_scaleAngle = 180.0f / m_scaleCount;
 
-    m_DiffPos.t = static_cast<s32>( (m_RequestedPos.t - m_DrawPos.t) / 2.0f );
-    m_DiffPos.l = static_cast<s32>( (m_RequestedPos.l - m_DrawPos.l) / 2.0f );
-    m_DiffPos.b = static_cast<s32>( (m_RequestedPos.b - m_DrawPos.b) / 2.0f );
-    m_DiffPos.r = static_cast<s32>( (m_RequestedPos.r - m_DrawPos.r) / 2.0f );
-
-    m_TotalMoved.Set( 0, 0, 0, 0 );
-    
     // turn screen on
     m_bScreenIsOn = TRUE;
 
     // play scaling sound
-    if( m_DiffPos.b > 0 )
+    if( m_RequestedPos.b > m_StartPos.b )
     {
         g_AudioMgr.Play( "ResizeLarge" ); 
     }
@@ -840,24 +721,24 @@ xbool dlg_secrets_menu::UpdateIconScaling( f32 DeltaTime )
 
             if( m_bScaleDown )
             {
-                m_FadeLevel = 0;
+                m_PreviewAmount = 0.0f;
                 m_bScreenIsOn = FALSE;
                 m_State = DIALOG_STATE_ACTIVE;
                 m_pSelectedIcon->SetFlag( ui_win::WF_VISIBLE, TRUE );
+                GotoControl( m_pSelectedIcon );
+                xwstring navText( g_StringTableMgr( "ui", "IDS_NAV_SELECT" ) );
+                navText += g_StringTableMgr( "ui", "IDS_NAV_BACK" );
+                SetNavText( navText );
 
                 // re-enable vault selector
                 m_pSecretsSelect->SetFlag( ui_win::WF_DISABLED, FALSE );
             }
             else
             {
-                m_FadeLevel = 205;
-
-                // get the secrets description
-                const secret_entry* Entry = g_SecretList.GetByIndex( m_pSelectedIcon->GetData() );
-                ASSERT( Entry );
+                m_PreviewAmount = 1.0f;
 
                 // what type of secrets item do we have
-                if( Entry->SecretType == SECRET_TYPE_VIDEO )
+                if( m_CurrentType == SECRET_TYPE_VIDEO )
                 {
                     xwstring navText(g_StringTableMgr( "ui", "IDS_NAV_PLAY_MOVIE" ));
                     navText += g_StringTableMgr( "ui", "IDS_NAV_BACK" );
@@ -874,7 +755,6 @@ xbool dlg_secrets_menu::UpdateIconScaling( f32 DeltaTime )
                 m_pTextBox->SetFlag( ui_win::WF_VISIBLE, TRUE );
                 m_pTextBox->SetFlag( ui_win::WF_DISABLED, FALSE );
                 m_pTextBox->SetActive( TRUE );
-                x_strcpy( m_FullDesc, Entry->FullDesc );
                 m_pTextBox->SetLabel( g_StringTableMgr( "lore", m_FullDesc ) );
 
                 GotoControl( m_pTextBox );
@@ -884,26 +764,12 @@ xbool dlg_secrets_menu::UpdateIconScaling( f32 DeltaTime )
         {
             f32 const ScaleCurve = x_cos( DEG_TO_RAD( m_scaleAngle * m_scaleCount ) );
 
-            m_TotalMoved.t = m_DiffPos.t + static_cast<s32>(  m_DiffPos.t * ScaleCurve  );
-            m_TotalMoved.l = m_DiffPos.l + static_cast<s32>(  m_DiffPos.l * ScaleCurve  );
-            m_TotalMoved.r = m_DiffPos.r + static_cast<s32>(  m_DiffPos.r * ScaleCurve  );
-            m_TotalMoved.b = m_DiffPos.b + static_cast<s32>(  m_DiffPos.b * ScaleCurve  );
-
-            m_DrawPos.t = m_StartPos.t + m_TotalMoved.t;
-            m_DrawPos.l = m_StartPos.l + m_TotalMoved.l;
-            m_DrawPos.r = m_StartPos.r + m_TotalMoved.r;
-            m_DrawPos.b = m_StartPos.b + m_TotalMoved.b;
-
-            // Use the same curve for the preview size and the background fade.
-            f32 const FadeProgress = 0.5f * (1.0f + ScaleCurve);
-            if( m_bScaleDown)
-            {
-                m_FadeLevel = static_cast<u8>( 205.0f * (1.0f - FadeProgress) );
-            }
-            else
-            {
-                m_FadeLevel = static_cast<u8>( 205.0f * FadeProgress );
-            }
+            f32 const Progress = 0.5f * (1.0f + ScaleCurve);
+            m_DrawPos.l = static_cast<s32>( x_round( m_StartPos.l + (m_RequestedPos.l - m_StartPos.l) * Progress, 1.0f ) );
+            m_DrawPos.t = static_cast<s32>( x_round( m_StartPos.t + (m_RequestedPos.t - m_StartPos.t) * Progress, 1.0f ) );
+            m_DrawPos.r = static_cast<s32>( x_round( m_StartPos.r + (m_RequestedPos.r - m_StartPos.r) * Progress, 1.0f ) );
+            m_DrawPos.b = static_cast<s32>( x_round( m_StartPos.b + (m_RequestedPos.b - m_StartPos.b) * Progress, 1.0f ) );
+            m_PreviewAmount = m_bScaleDown ? 1.0f - Progress : Progress;
 
             // still more to do!
             return TRUE;
@@ -974,7 +840,8 @@ void dlg_secrets_menu::PopulateSecretsDetails( xbool bVaultDetails )
 
         for( s32 i=Min; i<Max; i++, j++ )
         {
-            if( i > NumUnlocked )
+            const secret_entry* pSecret = g_SecretList.GetByIndex( i );
+            if( i > NumUnlocked || !pSecret )
             {
                 m_pSecretsButton[j]->SetBitmap( m_SecretsIconID[SECRET_TYPE_UNKNOWN] );
                 m_pSecretsButton[j]->SetData( -1 );
@@ -982,7 +849,6 @@ void dlg_secrets_menu::PopulateSecretsDetails( xbool bVaultDetails )
             else
             {
                 // set the bitmap based on the secrets type      
-                secret_entry *pSecret = g_SecretList.GetByIndex(i); 
                 m_pSecretsButton[j]->SetBitmap( m_SecretsIconID[ pSecret->SecretType ] );
                 m_pSecretsButton[j]->SetData( i );
                 Count++;
@@ -1011,15 +877,14 @@ void dlg_secrets_menu::PopulateSecretsDetails( xbool bVaultDetails )
         // update details text based on selected icon
         const xwchar* pSecretsText;
 
-        if( m_pSelectedIcon->GetBitmap() == m_SecretsIconID[SECRET_TYPE_UNKNOWN] )
+        const secret_entry* pEntry = g_SecretList.GetByIndex( m_pSelectedIcon->GetData() );
+        if( !pEntry || m_pSelectedIcon->GetBitmap() == m_SecretsIconID[SECRET_TYPE_UNKNOWN] )
         {
             pSecretsText = g_StringTableMgr( "lore", "IDS_SECRET_UNLOCK_INFO" );
         }
         else
         {
             // get the secrets info
-            const secret_entry* pEntry = g_SecretList.GetByIndex( m_pSelectedIcon->GetData() );
-            ASSERT( pEntry );
             pSecretsText = g_StringTableMgr( "lore", pEntry->ShortDesc );
         }
 

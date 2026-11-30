@@ -89,7 +89,6 @@ protected:
     s32             m_iElementFrame;
     ui_scrollbar    m_ScrollBar;
 
-    irect           m_TextRect;
     s32             m_LineHeight;
     s32             m_nLines;
     s32             m_nVisibleLines;

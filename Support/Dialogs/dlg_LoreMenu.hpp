@@ -69,6 +69,8 @@ public:
     void                PopulateLoreDetails ( xbool bVaultDetails );
 
 protected:
+    void                    RestoreBackgroundMovie( void );
+
     ui_frame*               m_pFrame1;
 
     ui_blankbox*            m_pLoreMain;
@@ -94,13 +96,12 @@ protected:
     f32                     m_ScreenScaleX;
     f32                     m_ScreenScaleY;
     xbool                   m_bFullScreenMode;
+    xbool                   m_bBackgroundMovieSuspended;
 
     // icon scaling controls
     irect                   m_DrawPos;
     irect                   m_RequestedPos;
     irect                   m_StartPos;
-    irect                   m_DiffPos;
-    irect                   m_TotalMoved;
     f32                     m_scaleX;
     f32                     m_scaleY;
     f32                     m_totalX;
@@ -112,8 +113,6 @@ protected:
     xbool                   m_bCycleBitmap;
 
     // lore list related
-    s32                     m_SelectedIndex;
-    lore_vault*             m_pSelectedVault;
     lore_type               m_CurrentType;
     s32                     m_VaultIndex;
     char                    m_FileName[32];
@@ -123,8 +122,7 @@ protected:
     s32                     m_StillBitmapID;
 
     // fade controls
-    u8                      m_FadeLevel;
-    f32                     m_TimeOut;
+    f32                     m_PreviewAmount;
 };
 
 //==============================================================================
