@@ -1,64 +1,72 @@
-//=========================================================================
+//==============================================================================
 //
 //  SaveDataCodec.cpp
 //
-//=========================================================================
+//==============================================================================
 
-//=========================================================================
+//==============================================================================
 //  INCLUDES
-//=========================================================================
+//==============================================================================
 
 #include "SaveDataCodec.hpp"
 #include "Auxiliary/MiscUtils/BitseryIO.hpp"
 
-#include <memory>
-
-//=========================================================================
+//==============================================================================
 //  CONSTANTS
-//=========================================================================
+//==============================================================================
 
 // UTC FILETIME, from 1970 through year 9999.
 static const u64 SAVE_DATA_MIN_DATE = 116444736000000000ULL;
 static const u64 SAVE_DATA_MAX_DATE = 2650467743999999999ULL;
 
-//-------------------------------------------------------------------------
+//------------------------------------------------------------------------------
 
-static const bitsery_io::file_format PROFILE_FILE_FORMAT =
+static 
+const bitsery_io::file_format PROFILE_FILE_FORMAT =
 {
     { 'A', '5', '1', 'P' },
     5,
 };
 
-//-------------------------------------------------------------------------
+//------------------------------------------------------------------------------
 
-static const bitsery_io::file_format SETTINGS_FILE_FORMAT =
+static 
+const bitsery_io::file_format SETTINGS_FILE_FORMAT =
 {
     { 'A', '5', '1', 'S' },
     13,
 };
 
-//=========================================================================
-//  DATA
-//=========================================================================
+//==============================================================================
+//  SAVE RECORDS
+//==============================================================================
 
-template<class SERIALIZER>
+template< class SERIALIZER >
 static void SerializeMultiplayerPreferences( SERIALIZER& Serializer, multiplayer_preferences& Value );
+
+//==============================================================================
 
 struct SaveDataCodec::ProfileSaveRecord
 {
     player_profile       Profile;
     SaveDataProfileDates Dates;
 
-    template<class SERIALIZER>
+    template< class SERIALIZER >
     void serialize( SERIALIZER& Serializer )
     {
         SerializeProfile( Serializer, Profile );
         Serializer.value8b( Dates.CreationDate );
         Serializer.value8b( Dates.ModifiedDate );
+
         ingame_pad::keyboard_bindings& Bindings = Profile.GetKeyboardBindings();
         for( s32 Action = 0; Action < ingame_pad::KEYBOARD_ACTION_COUNT; Action++ )
+        {
             for( s32 Slot = 0; Slot < ingame_pad::KEYBOARD_SLOT_COUNT; Slot++ )
+            {
                 Serializer.value4b( Bindings.Keys[Action][Slot] );
+            }
+        }
+
         Serializer.value4b( Profile.m_CareerStats.KillsAsHuman );
         Serializer.value4b( Profile.m_CareerStats.KillsAsMutant );
         Serializer.value4b( Profile.m_CareerStats.Deaths );
@@ -70,26 +78,27 @@ struct SaveDataCodec::ProfileSaveRecord
         Serializer.value4b( Profile.m_CareerStats.Bronze );
         Serializer.value4b( Profile.m_CareerStats.Kicks );
         Serializer.value4b( Profile.m_CareerStats.VotesStarted );
+
         SerializeMultiplayerPreferences( Serializer, Profile.m_MultiplayerPreferences );
     }
 };
 
-//-------------------------------------------------------------------------
+//==============================================================================
 
 struct SaveDataCodec::SettingsSaveRecord
 {
     global_settings Settings;
 
-    template<class SERIALIZER>
+    template< class SERIALIZER >
     void serialize( SERIALIZER& Serializer )
     {
         SerializeSettings( Serializer, Settings );
     }
 };
 
-//=========================================================================
-//  HELPER FUNCTIONS
-//=========================================================================
+//==============================================================================
+//  DATE VALIDATION
+//==============================================================================
 
 static
 xbool IsValidDate( u64 Date )
@@ -97,9 +106,11 @@ xbool IsValidDate( u64 Date )
     return ( Date >= SAVE_DATA_MIN_DATE ) && ( Date <= SAVE_DATA_MAX_DATE );
 }
 
-//=========================================================================
+//==============================================================================
+//  SERIALIZATION HELPERS
+//==============================================================================
 
-template<class SERIALIZER>
+template< class SERIALIZER >
 static
 void SerializeMapSettings( SERIALIZER& Serializer, map_settings& Value )
 {
@@ -107,29 +118,32 @@ void SerializeMapSettings( SERIALIZER& Serializer, map_settings& Value )
     {
         Serializer.value4b( Value.m_MapCycle[i] );
     }
+
     Serializer.value4b( Value.m_MapCycleIdx );
     Serializer.value4b( Value.m_MapCycleCount );
     Serializer.value4b( Value.m_bUseDefault );
 }
 
-//=========================================================================
+//==============================================================================
 
-template<class SERIALIZER>
+template< class SERIALIZER >
 static
 void SerializeMultiSettings( SERIALIZER& Serializer, multi_settings& Value )
 {
     Serializer.value4b( Value.m_GameTypeID );
     Serializer.value4b( Value.m_ScoreLimit );
     Serializer.value4b( Value.m_TimeLimit );
+
     s32 MutationMode = (s32)Value.m_MutationMode;
     Serializer.value4b( MutationMode );
     Value.m_MutationMode = (mutation_mode)MutationMode;
+
     SerializeMapSettings( Serializer, Value.m_MapSettings );
 }
 
-//=========================================================================
+//==============================================================================
 
-template<class SERIALIZER>
+template< class SERIALIZER >
 static
 void SerializeHostSettings( SERIALIZER& Serializer, host_settings& Value )
 {
@@ -137,10 +151,12 @@ void SerializeHostSettings( SERIALIZER& Serializer, host_settings& Value )
     {
         Serializer.value2b( Value.m_ServerName[i] );
     }
+
     for( s32 i = 0; i < NET_PASSWORD_LENGTH; i++ )
     {
         Serializer.value1b( Value.m_Password[i] );
     }
+
     Serializer.value4b( Value.m_GameTypeID );
     Serializer.value4b( Value.m_ScoreLimit );
     Serializer.value4b( Value.m_TimeLimit );
@@ -152,6 +168,7 @@ void SerializeHostSettings( SERIALIZER& Serializer, host_settings& Value )
     s32 MutationMode = (s32)Value.m_MutationMode;
     Serializer.value4b( MutationMode );
     Value.m_MutationMode = (mutation_mode)MutationMode;
+
     SerializeMapSettings( Serializer, Value.m_MapSettings );
 
     s32 SkillLevel = (s32)Value.m_SkillLevel;
@@ -159,9 +176,9 @@ void SerializeHostSettings( SERIALIZER& Serializer, host_settings& Value )
     Value.m_SkillLevel = (skill_level)SkillLevel;
 }
 
-//=========================================================================
+//==============================================================================
 
-template<class SERIALIZER>
+template< class SERIALIZER >
 static
 void SerializeMultiplayerPreferences( SERIALIZER& Serializer, multiplayer_preferences& Value )
 {
@@ -169,16 +186,24 @@ void SerializeMultiplayerPreferences( SERIALIZER& Serializer, multiplayer_prefer
     Serializer.value4b( Value.HostPort );
 
     for( s32 i = 0; i < MATCH_ENDPOINT_LENGTH; i++ )
+    {
         Serializer.value1b( Value.Directory[i] );
+    }
 
     for( s32 i = 0; i < MATCH_ENDPOINT_LENGTH; i++ )
+    {
         Serializer.value1b( Value.Address[i] );
+    }
 
     for( s32 i = 0; i < 64; i++ )
+    {
         Serializer.value2b( Value.FilterName[i] );
+    }
 
     for( s32 i = 0; i < 32; i++ )
+    {
         Serializer.value2b( Value.FilterMap[i] );
+    }
 
     Serializer.value4b( Value.Source );
     Serializer.value4b( Value.GameType );
@@ -194,9 +219,11 @@ void SerializeMultiplayerPreferences( SERIALIZER& Serializer, multiplayer_prefer
     Serializer.value4b( Value.HidePassword );
 }
 
-//=========================================================================
+//==============================================================================
+//  CHECKPOINT SERIALIZATION
+//==============================================================================
 
-template<class SERIALIZER>
+template< class SERIALIZER >
 static
 void SerializeCheckPoint( SERIALIZER& Serializer, check_point& Value )
 {
@@ -225,6 +252,7 @@ void SerializeCheckPoint( SERIALIZER& Serializer, check_point& Value )
     {
         Serializer.value4b( Value.Inventory[i] );
     }
+
     for( s32 i = 0; i < INVEN_NUM_WEAPONS * 2; i++ )
     {
         Serializer.value4b( Value.Ammo[i].Amount );
@@ -232,22 +260,25 @@ void SerializeCheckPoint( SERIALIZER& Serializer, check_point& Value )
     }
 }
 
-//=========================================================================
+//==============================================================================
 
-template<class SERIALIZER>
+template< class SERIALIZER >
 static
 void SerializeLevelCheckPoints( SERIALIZER& Serializer, level_check_points& Value )
 {
     Serializer.value4b( Value.MapID );
     Serializer.value4b( Value.nValidCheckPoints );
     Serializer.value4b( Value.iCurrentCheckPoint );
+
     for( s32 i = 0; i < MAX_CHECKPOINTS; i++ )
     {
         SerializeCheckPoint( Serializer, Value.CheckPoints[i] );
     }
 }
 
-//=========================================================================
+//==============================================================================
+//  FIELD VALIDATION
+//==============================================================================
 
 static
 xbool HasNullTerminator( const char* pText, s32 Capacity )
@@ -259,10 +290,11 @@ xbool HasNullTerminator( const char* pText, s32 Capacity )
             return TRUE;
         }
     }
+
     return FALSE;
 }
 
-//=========================================================================
+//==============================================================================
 
 static
 xbool HasNullTerminator( const xwchar* pText, s32 Capacity )
@@ -270,13 +302,15 @@ xbool HasNullTerminator( const xwchar* pText, s32 Capacity )
     for( s32 i = 0; i < Capacity; i++ )
     {
         if( !pText[i] )
+        {
             return TRUE;
+        }
     }
 
     return FALSE;
 }
 
-//=========================================================================
+//==============================================================================
 
 static
 xbool MultiplayerPreferencesAreValid( const multiplayer_preferences& Value )
@@ -306,37 +340,65 @@ xbool MultiplayerPreferencesAreValid( const multiplayer_preferences& Value )
            (Value.Sort >= MATCH_SORT_NAME) && (Value.Sort < MATCH_SORT_COUNT);
 }
 
-//=========================================================================
+//==============================================================================
 
 xbool SaveDataCodec::ProfileFieldsAreValid( const player_profile& Profile )
 {
     if( !MultiplayerPreferencesAreValid( Profile.m_MultiplayerPreferences ) )
+    {
         return FALSE;
+    }
 
     if( !ingame_pad::KeyboardBindingsAreValid( Profile.GetKeyboardBindings() ) )
+    {
         return FALSE;
+    }
+
     if( Profile.m_CareerStats.KillsAsHuman < 0 )
+    {
         return FALSE;
+    }
     if( Profile.m_CareerStats.KillsAsMutant < 0 )
+    {
         return FALSE;
+    }
     if( Profile.m_CareerStats.Deaths < 0 )
+    {
         return FALSE;
+    }
     if( Profile.m_CareerStats.PlayTime < 0 )
+    {
         return FALSE;
+    }
     if( Profile.m_CareerStats.Games < 0 )
+    {
         return FALSE;
+    }
     if( Profile.m_CareerStats.Wins < 0 )
+    {
         return FALSE;
+    }
     if( Profile.m_CareerStats.Gold < 0 )
+    {
         return FALSE;
+    }
     if( Profile.m_CareerStats.Silver < 0 )
+    {
         return FALSE;
+    }
     if( Profile.m_CareerStats.Bronze < 0 )
+    {
         return FALSE;
+    }
     if( Profile.m_CareerStats.Kicks < 0 )
+    {
         return FALSE;
+    }
     if( Profile.m_CareerStats.VotesStarted < 0 )
+    {
         return FALSE;
+    }
+
     return HasNullTerminator( Profile.m_pProfileName, (s32)sizeof( Profile.m_pProfileName ) ) &&
            ( Profile.m_MouseSensitivity[0] <= MOUSE_SENSITIVITY_MAX ) &&
            ( Profile.m_MouseSensitivity[1] <= MOUSE_SENSITIVITY_MAX ) &&
@@ -346,7 +408,7 @@ xbool SaveDataCodec::ProfileFieldsAreValid( const player_profile& Profile )
            ( Profile.m_DifficultyLevel <= DIFFICULTY_HARD );
 }
 
-//=========================================================================
+//==============================================================================
 
 xbool SaveDataCodec::SettingsFieldsAreValid( const global_settings& Settings )
 {
@@ -384,26 +446,32 @@ xbool SaveDataCodec::SettingsFieldsAreValid( const global_settings& Settings )
            ( Settings.m_AmbientOcclusionQuality <= render::AmbientOcclusionQuality::Ultra );
 }
 
-//=========================================================================
+//==============================================================================
+//  PROFILE SERIALIZATION
+//==============================================================================
 
-template<class SERIALIZER>
+template< class SERIALIZER >
 void SaveDataCodec::SerializeProfile( SERIALIZER& Serializer, player_profile& Value )
 {
     for( s32 i = 0; i < (s32)sizeof( Value.m_pProfileName ); i++ )
     {
         Serializer.value1b( Value.m_pProfileName[i] );
     }
+
     Serializer.value4b( Value.m_HashString );
     Serializer.value4b( Value.m_AvatarID );
+
     for( s32 i = 0; i < 2; i++ )
     {
         Serializer.value1b( Value.m_MouseSensitivity[i] );
         Serializer.value1b( Value.m_GamepadSensitivity[i] );
     }
+
     for( s32 i = 0; i < 5; i++ )
     {
         Serializer.value1b( Value.m_Volume[i] );
     }
+
     for( s32 i = 0; i < NUM_VAULTS; i++ )
     {
         Serializer.value1b( Value.m_Lore[i] );
@@ -412,6 +480,7 @@ void SaveDataCodec::SerializeProfile( SERIALIZER& Serializer, player_profile& Va
     Serializer.value4b( Value.m_bNewLoreUnlocked );
     Serializer.value4b( Value.m_NumSecretsUnlocked );
     Serializer.value4b( Value.m_bNewSecretUnlocked );
+
     for( s32 i = 0; i < (s32)sizeof( Value.m_UniqueId ); i++ )
     {
         Serializer.value1b( Value.m_UniqueId[i] );
@@ -421,6 +490,7 @@ void SaveDataCodec::SerializeProfile( SERIALIZER& Serializer, player_profile& Va
     Serializer.value1b( Value.m_CinemaMutatedMsgCount );
     Serializer.value1b( Value.m_DifficultyLevel );
     Serializer.value4b( Value.m_bWeaponAutoSwitch );
+
     for( s32 i = 0; i < MAX_SAVED_LEVELS; i++ )
     {
         SerializeLevelCheckPoints( Serializer, Value.m_Checkpoints[i] );
@@ -461,9 +531,11 @@ void SaveDataCodec::SerializeProfile( SERIALIZER& Serializer, player_profile& Va
     Value.m_bAimToggleOn       = ( Flags >> 14 ) & 1;
 }
 
-//=========================================================================
+//==============================================================================
+//  SETTINGS SERIALIZATION
+//==============================================================================
 
-template<class SERIALIZER>
+template< class SERIALIZER >
 void SaveDataCodec::SerializeSettings( SERIALIZER& Serializer, global_settings& Value )
 {
     Serializer.value8b( Value.m_DateStamp );
@@ -471,10 +543,12 @@ void SaveDataCodec::SerializeSettings( SERIALIZER& Serializer, global_settings& 
     {
         Serializer.value4b( Value.m_Volume[i] );
     }
+
     Serializer.value4b( Value.m_SpeakerSet );
     Serializer.value4b( Value.m_ContentVersion );
     Serializer.value4b( Value.m_PatchVersion );
     Serializer.value4b( Value.m_PatchLength );
+
     for( s32 i = 0; i < NET_MAX_PATCH_SIZE; i++ )
     {
         Serializer.value1b( Value.m_PatchData[i] );
@@ -547,77 +621,97 @@ void SaveDataCodec::SerializeSettings( SERIALIZER& Serializer, global_settings& 
     Serializer.value4b( Value.m_LetterboxEnabled );
 }
 
-//=========================================================================
-//  IMPLEMENTATION
-//=========================================================================
+//==============================================================================
+//  PROFILE FILES
+//==============================================================================
 
 xbool SaveDataCodec::EncodeProfile( const player_profile& Profile, const SaveDataProfileDates& Dates,
-                                      xarray<u8>& Bytes, xstring& Error )
+                                    xarray<u8>& Bytes, xstring& Error )
 {
-    std::unique_ptr<ProfileSaveRecord> Record( new ProfileSaveRecord );
+    ProfileSaveRecord* pRecord = new ProfileSaveRecord;
     if( !ProfileFieldsAreValid( Profile ) || !IsValidDate( Dates.CreationDate ) || !IsValidDate( Dates.ModifiedDate ) )
     {
         Bytes.Clear();
         Error = "Profile fields or timestamps are invalid.";
+        delete pRecord;
         return FALSE;
     }
-    Record->Profile = Profile;
-    Record->Dates   = Dates;
-    return bitsery_io::EncodeFile( PROFILE_FILE_FORMAT, *Record, Bytes, Error );
+
+    pRecord->Profile = Profile;
+    pRecord->Dates   = Dates;
+    const xbool Result = bitsery_io::EncodeFile( PROFILE_FILE_FORMAT, *pRecord, Bytes, Error );
+    delete pRecord;
+    return Result;
 }
 
-//=========================================================================
+//==============================================================================
 
 xbool SaveDataCodec::DecodeProfile( const xarray<u8>& Bytes, player_profile& Profile, SaveDataProfileDates& Dates,
-                                      xstring& Error )
+                                    xstring& Error )
 {
-    std::unique_ptr<ProfileSaveRecord> Record( new ProfileSaveRecord );
-    if( !bitsery_io::DecodeFile( Bytes.GetPtr(), Bytes.GetCount(), PROFILE_FILE_FORMAT, *Record, Error ) )
-        return FALSE;
-    if( !IsValidDate( Record->Dates.CreationDate ) || !IsValidDate( Record->Dates.ModifiedDate ) )
+    ProfileSaveRecord* pRecord = new ProfileSaveRecord;
+    if( !bitsery_io::DecodeFile( Bytes.GetPtr(), Bytes.GetCount(), PROFILE_FILE_FORMAT, *pRecord, Error ) )
     {
-        Error = "Serialized profile contains invalid timestamps.";
-        return FALSE;
-    }
-    if( !ProfileFieldsAreValid( Record->Profile ) )
-    {
-        Error = "Serialized profile contains invalid fields.";
+        delete pRecord;
         return FALSE;
     }
 
-    Dates              = Record->Dates;
-    Profile            = Record->Profile;
+    if( !IsValidDate( pRecord->Dates.CreationDate ) || !IsValidDate( pRecord->Dates.ModifiedDate ) )
+    {
+        Error = "Serialized profile contains invalid timestamps.";
+        delete pRecord;
+        return FALSE;
+    }
+
+    if( !ProfileFieldsAreValid( pRecord->Profile ) )
+    {
+        Error = "Serialized profile contains invalid fields.";
+        delete pRecord;
+        return FALSE;
+    }
+
+    Dates              = pRecord->Dates;
+    Profile            = pRecord->Profile;
+    delete pRecord;
     Profile.m_Checksum = 0;
     Profile.m_Checksum = x_chksum( &Profile, sizeof( Profile ) );
     return TRUE;
 }
 
-//=========================================================================
+//==============================================================================
+//  SETTINGS FILES
+//==============================================================================
 
 xbool SaveDataCodec::EncodeSettings( const global_settings& Settings, xarray<u8>& Bytes, xstring& Error )
 {
-    std::unique_ptr<SettingsSaveRecord> Record( new SettingsSaveRecord );
-    Record->Settings = Settings;
-    return bitsery_io::EncodeFile( SETTINGS_FILE_FORMAT, *Record, Bytes, Error );
+    SettingsSaveRecord* pRecord = new SettingsSaveRecord;
+    pRecord->Settings = Settings;
+    const xbool Result = bitsery_io::EncodeFile( SETTINGS_FILE_FORMAT, *pRecord, Bytes, Error );
+    delete pRecord;
+    return Result;
 }
 
-//=========================================================================
+//==============================================================================
 
 xbool SaveDataCodec::DecodeSettings( const xarray<u8>& Bytes, global_settings& Settings, xstring& Error )
 {
-    std::unique_ptr<SettingsSaveRecord> Record( new SettingsSaveRecord );
-    Record->Settings.Reset();
-    if( !bitsery_io::DecodeFile( Bytes.GetPtr(), Bytes.GetCount(), SETTINGS_FILE_FORMAT, *Record, Error ) )
+    SettingsSaveRecord* pRecord = new SettingsSaveRecord;
+    pRecord->Settings.Reset();
+    if( !bitsery_io::DecodeFile( Bytes.GetPtr(), Bytes.GetCount(), SETTINGS_FILE_FORMAT, *pRecord, Error ) )
     {
-        return FALSE;
-    }
-    if( !SettingsFieldsAreValid( Record->Settings ) )
-    {
-        Error = "Serialized settings contain invalid fields.";
+        delete pRecord;
         return FALSE;
     }
 
-    Settings            = Record->Settings;
+    if( !SettingsFieldsAreValid( pRecord->Settings ) )
+    {
+        Error = "Serialized settings contain invalid fields.";
+        delete pRecord;
+        return FALSE;
+    }
+
+    Settings            = pRecord->Settings;
+    delete pRecord;
     Settings.m_Checksum = 0;
     Settings.m_Checksum = x_chksum( &Settings, sizeof( Settings ) );
     return TRUE;

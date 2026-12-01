@@ -1,359 +1,466 @@
-//=========================================================================
+//==============================================================================
 //
 //  SaveDataBackend_POSIX.cpp
 //
-//=========================================================================
+//==============================================================================
 
-//=========================================================================
+//==============================================================================
 //  INCLUDES
-//=========================================================================
+//==============================================================================
 
 #include "SaveData/Backend/SaveDataBackend.hpp"
 
-#include <cerrno>
-#include <cstdio>
-#include <cstdint>
+#include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
-#include <filesystem>
-#include <fstream>
-#include <string>
-#include <system_error>
-
+#include <stdio.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
 
-//=========================================================================
+//==============================================================================
 //  LOCAL STORAGE
-//=========================================================================
+//==============================================================================
 
-static std::string s_RootDirectory;
+static xstring s_RootDirectory;
 
-//=========================================================================
+//==============================================================================
 //  HELPER FUNCTIONS
-//=========================================================================
+//==============================================================================
 
 static
-std::filesystem::path SaveDataRoot( void )
+xstring JoinPath( const xstring& Directory, const char* pName )
 {
-    return s_RootDirectory.empty() ? std::filesystem::path( "SAVES" )
-                                   : std::filesystem::path( s_RootDirectory ) / "SAVES";
-}
-
-//=========================================================================
-
-static
-std::filesystem::path SaveDataTempRoot( void )
-{
-    return SaveDataRoot() / ".tmp";
-}
-
-//=========================================================================
-
-static
-std::filesystem::path MakePath( const char* pName )
-{
-    return SaveDataRoot() / pName;
-}
-
-//=========================================================================
-
-static
-std::filesystem::path MakeTempPath( const char* pName )
-{
-    return SaveDataTempRoot() / ( std::string( pName ) + ".tmp" );
-}
-
-//=========================================================================
-
-static
-xbool HasTempSuffix( const std::string& Name )
-{
-    return ( Name.size() > 4 ) && ( Name.compare( Name.size() - 4, 4, ".tmp" ) == 0 );
-}
-
-//=========================================================================
-
-static
-xbool HasTempSuffix( const std::filesystem::path& Path )
-{
-    return HasTempSuffix( Path.filename().string() );
-}
-
-//=========================================================================
-
-static
-xbool IsValidFileName( const char* pName )
-{
-    if( ( pName == NULL ) || ( pName[0] == '\0' ) )
-        return FALSE;
-
-    const std::string           FileName( pName );
-    const std::filesystem::path Name( pName );
-    return ( Name != "." ) && ( Name != ".." ) && ( Name.filename() == Name ) && !Name.has_root_path() &&
-           ( FileName.find( '\\' ) == std::string::npos ) && !HasTempSuffix( FileName );
-}
-
-//=========================================================================
-
-static
-SaveDataStatus MapError( const std::error_code& Error )
-{
-    if( Error == std::errc::no_such_file_or_directory )
-        return SaveDataStatus::NotFound;
-
-    if( Error == std::errc::no_space_on_device )
-        return SaveDataStatus::NoSpace;
-
-    if( ( Error == std::errc::permission_denied ) || ( Error == std::errc::read_only_file_system ) )
+    xstring Path( Directory );
+    if( !Path.IsEmpty() && ( Path.GetAt( Path.GetLength() - 1 ) != '/' ) )
     {
-        return SaveDataStatus::AccessDenied;
+        Path += '/';
     }
-
-    return SaveDataStatus::IoError;
+    Path += pName;
+    return Path;
 }
 
-//=========================================================================
+//==============================================================================
 
 static
-SaveDataStatus EnsureRootDirectory( void )
+xstring SaveDataRoot( void )
 {
-    std::error_code Error;
-    std::filesystem::create_directories( SaveDataRoot(), Error );
-    if( Error )
-        return MapError( Error );
-
-    Error.clear();
-    std::filesystem::create_directories( SaveDataTempRoot(), Error );
-    return Error ? MapError( Error ) : SaveDataStatus::Success;
+    return s_RootDirectory.IsEmpty() ? xstring( "SAVES" ) : JoinPath( s_RootDirectory, "SAVES" );
 }
 
-//=========================================================================
+//==============================================================================
 
+static
+xstring SaveDataTempRoot( void )
+{
+    return JoinPath( SaveDataRoot(), ".tmp" );
+}
+
+//==============================================================================
+
+static
+xstring MakePath( const char* pName )
+{
+    return JoinPath( SaveDataRoot(), pName );
+}
+
+//==============================================================================
+
+static
+xstring MakeTempPath( const char* pName )
+{
+    xstring Path = JoinPath( SaveDataTempRoot(), pName );
+    Path += ".tmp";
+    return Path;
+}
+
+//==============================================================================
+
+static
+SaveDataStatus MapError( s32 Error )
+{
+    switch( Error )
+    {
+        case ENOENT:
+        {
+            return SaveDataStatus::NotFound;
+        }
+        break;
+
+        case ENOSPC:
+        {
+            return SaveDataStatus::NoSpace;
+        }
+        break;
+
+        case EACCES:
+        case EPERM:
+        case EROFS:
+        {
+            return SaveDataStatus::AccessDenied;
+        }
+        break;
+
+        default:
+        {
+            return SaveDataStatus::IoError;
+        }
+        break;
+    }
+}
+
+//==============================================================================
 static
 SaveDataStatus CheckAvailableSpace( s32 RequiredBytes )
 {
     if( RequiredBytes <= 0 )
+    {
         return SaveDataStatus::Success;
+    }
 
     struct statvfs Info;
-    if( statvfs( SaveDataRoot().c_str(), &Info ) != 0 )
+    if( ::statvfs( SaveDataRoot(), &Info ) != 0 )
     {
-        return MapError( std::error_code( errno, std::generic_category() ) );
+        return MapError( errno );
     }
 
-    const std::uintmax_t Available = static_cast<std::uintmax_t>( Info.f_bavail ) * Info.f_frsize;
-    return Available < static_cast<std::uintmax_t>( RequiredBytes ) ? SaveDataStatus::NoSpace : SaveDataStatus::Success;
+    const u64 Available = static_cast<u64>( Info.f_bavail ) * Info.f_frsize;
+    return Available < static_cast<u64>( RequiredBytes ) ? SaveDataStatus::NoSpace : SaveDataStatus::Success;
 }
 
-//=========================================================================
+//==============================================================================
 
 static
-xbool SyncFile( const std::filesystem::path& Path )
+xbool HasTempSuffix( const char* pName )
 {
-    const s32 FileDescriptor = ::open( Path.c_str(), O_RDONLY | O_CLOEXEC );
-    if( FileDescriptor < 0 )
-        return FALSE;
-
-    const s32 SyncResult  = ::fsync( FileDescriptor );
-    const s32 CloseResult = ::close( FileDescriptor );
-    return ( SyncResult == 0 ) && ( CloseResult == 0 );
+    const s32 Length = pName ? x_strlen( pName ) : 0;
+    return ( Length > 4 ) && ( x_strcmp( pName + Length - 4, ".tmp" ) == 0 );
 }
 
-//=========================================================================
+//==============================================================================
 
 static
-xbool SyncDirectory( const std::filesystem::path& Path )
+xbool IsValidFileName( const char* pName )
 {
-    const s32 FileDescriptor = ::open( Path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC );
-    if( FileDescriptor < 0 )
-        return FALSE;
-
-    const s32 SyncResult  = ::fsync( FileDescriptor );
-    const s32 CloseResult = ::close( FileDescriptor );
-    return ( SyncResult == 0 ) && ( CloseResult == 0 );
-}
-
-//=========================================================================
-
-static
-void DiscardInterruptedWrites( void )
-{
-    std::error_code                     Error;
-    std::filesystem::directory_iterator It( SaveDataTempRoot(), Error );
-    if( Error )
-        return;
-
-    const std::filesystem::directory_iterator End;
-    for( ; It != End; It.increment( Error ) )
+    if( ( pName == NULL ) || ( pName[0] == '\0' ) || ( x_strcmp( pName, "." ) == 0 ) ||
+        ( x_strcmp( pName, ".." ) == 0 ) || HasTempSuffix( pName ) )
     {
-        if( Error )
-            break;
+        return FALSE;
+    }
 
-        const std::filesystem::path TempPath = It->path();
-        if( !It->is_regular_file( Error ) || Error || !HasTempSuffix( TempPath ) )
+    for( const char* pChar = pName; *pChar; ++pChar )
+    {
+        if( ( *pChar == '\\' ) || ( *pChar == '/' ) )
+        {
+            return FALSE;
+        }
+    }
+
+    return TRUE;
+}
+
+//==============================================================================
+
+static
+SaveDataStatus EnsureDirectory( const char* pPath )
+{
+    const xstring Path( pPath );
+    const s32 Length = Path.GetLength();
+    for( s32 i = 1; i <= Length; ++i )
+    {
+        if( ( i != Length ) && ( pPath[i] != '/' ) )
+        {
             continue;
+        }
+        if( ( i == 1 ) && ( pPath[0] == '/' ) )
+        {
+            continue;
+        }
 
-        Error.clear();
-        std::filesystem::remove( TempPath, Error );
-        Error.clear();
+        const xstring Component = Path.Left( i );
+        if( ::mkdir( Component, 0777 ) != 0 )
+        {
+            const s32 Error = errno;
+            if( Error != EEXIST )
+            {
+                return MapError( Error );
+            }
+
+            struct stat Info;
+            if( ::stat( Component, &Info ) != 0 )
+            {
+                return MapError( errno );
+            }
+            if( !S_ISDIR( Info.st_mode ) )
+            {
+                return SaveDataStatus::IoError;
+            }
+        }
     }
+    return SaveDataStatus::Success;
 }
 
-//=========================================================================
+//==============================================================================
+
+static
+xbool SyncDirectory( const xstring& Path )
+{
+    const s32 FileDescriptor = ::open( Path, O_RDONLY | O_DIRECTORY | O_CLOEXEC );
+    if( FileDescriptor < 0 )
+    {
+        return FALSE;
+    }
+
+    const s32 SyncResult  = ::fsync( FileDescriptor );
+    const s32 CloseResult = ::close( FileDescriptor );
+    return ( SyncResult == 0 ) && ( CloseResult == 0 );
+}
+
+//==============================================================================
+
+static
+void RecoverInterruptedWrites( void )
+{
+    const xstring Directory = SaveDataTempRoot();
+    DIR*          pDirectory = ::opendir( Directory );
+    if( pDirectory == NULL )
+    {
+        return;
+    }
+
+    struct dirent* pEntry;
+    while( ( pEntry = ::readdir( pDirectory ) ) != NULL )
+    {
+        if( !HasTempSuffix( pEntry->d_name ) )
+        {
+            continue;
+        }
+
+        const xstring Path = JoinPath( Directory, pEntry->d_name );
+        struct stat   Info;
+        if( ( ::stat( Path, &Info ) == 0 ) && S_ISREG( Info.st_mode ) )
+        {
+            ::unlink( Path );
+        }
+    }
+    ::closedir( pDirectory );
+}
+
+//==============================================================================
 //  IMPLEMENTATION
-//=========================================================================
+//==============================================================================
 
 void SaveDataBackend_SetRootDirectory( const char* pRootDir )
 {
     s_RootDirectory = pRootDir ? pRootDir : "";
 }
 
-//=========================================================================
+//==============================================================================
 
 SaveDataStatus SaveDataBackend::Init( void )
 {
-    const SaveDataStatus Status = EnsureRootDirectory();
+    SaveDataStatus Status = EnsureDirectory( SaveDataRoot() );
     if( Status != SaveDataStatus::Success )
+    {
         return Status;
+    }
 
-    DiscardInterruptedWrites();
+    Status = EnsureDirectory( SaveDataTempRoot() );
+    if( Status != SaveDataStatus::Success )
+    {
+        return Status;
+    }
+
+    RecoverInterruptedWrites();
     return SaveDataStatus::Success;
 }
 
-//=========================================================================
+//==============================================================================
 
 void SaveDataBackend::Kill( void )
 {
 }
 
-//=========================================================================
+//==============================================================================
 
 SaveDataStatus SaveDataBackend::List( xarray<SaveDataFileInfo>& Files )
 {
     Files.Clear();
 
-    std::error_code                     Error;
-    std::filesystem::directory_iterator It( SaveDataRoot(), Error );
-    if( Error == std::errc::no_such_file_or_directory )
-        return SaveDataStatus::Success;
-    if( Error )
-        return MapError( Error );
-
-    const std::filesystem::directory_iterator End;
-    for( ; It != End; It.increment( Error ) )
+    const xstring Directory = SaveDataRoot();
+    DIR*          pDirectory = ::opendir( Directory );
+    if( pDirectory == NULL )
     {
-        if( Error )
-            return MapError( Error );
-
-        const std::filesystem::directory_entry& Entry = *It;
-        if( !Entry.is_regular_file( Error ) )
-        {
-            if( Error )
-                return MapError( Error );
-            continue;
-        }
-
-        if( HasTempSuffix( Entry.path() ) )
-            continue;
-
-        const std::uintmax_t Size = Entry.file_size( Error );
-        if( Error )
-            return MapError( Error );
-        if( Size > static_cast<std::uintmax_t>( S32_MAX ) )
-            return SaveDataStatus::IoError;
-
-        SaveDataFileInfo& Info = Files.Append();
-        Info.Name                 = Entry.path().filename().string().c_str();
-        Info.Size                 = static_cast<s32>( Size );
+        return ( errno == ENOENT ) ? SaveDataStatus::Success : MapError( errno );
     }
 
-    return SaveDataStatus::Success;
+    SaveDataStatus Status = SaveDataStatus::Success;
+    for( ;; )
+    {
+        errno = 0;
+        struct dirent* pEntry = ::readdir( pDirectory );
+        if( pEntry == NULL )
+        {
+            if( errno != 0 )
+            {
+                Status = MapError( errno );
+            }
+            break;
+        }
+
+        const xstring Path = JoinPath( Directory, pEntry->d_name );
+        struct stat   FileStat;
+        if( ::stat( Path, &FileStat ) != 0 )
+        {
+            Status = MapError( errno );
+            break;
+        }
+        if( !S_ISREG( FileStat.st_mode ) || HasTempSuffix( pEntry->d_name ) )
+        {
+            continue;
+        }
+        if( ( FileStat.st_size < 0 ) || ( FileStat.st_size > S32_MAX ) )
+        {
+            Status = SaveDataStatus::IoError;
+            break;
+        }
+
+        SaveDataFileInfo& Info = Files.Append();
+        Info.Name = pEntry->d_name;
+        Info.Size = static_cast<s32>( FileStat.st_size );
+    }
+
+    if( ( ::closedir( pDirectory ) != 0 ) && ( Status == SaveDataStatus::Success ) )
+    {
+        Status = MapError( errno );
+    }
+    return Status;
 }
 
-//=========================================================================
+//==============================================================================
 
 SaveDataStatus SaveDataBackend::Read( const char* pName, xarray<u8>& Bytes )
 {
     Bytes.Clear();
     if( !IsValidFileName( pName ) )
-        return SaveDataStatus::IoError;
-
-    const std::filesystem::path Path = MakePath( pName );
-    std::error_code             Error;
-    const std::uintmax_t        Size = std::filesystem::file_size( Path, Error );
-    if( Error )
-        return MapError( Error );
-    if( Size > static_cast<std::uintmax_t>( S32_MAX ) )
-        return SaveDataStatus::IoError;
-
-    std::ifstream File( Path, std::ios::binary );
-    if( !File )
-        return SaveDataStatus::IoError;
-
-    Bytes.SetCount( static_cast<s32>( Size ) );
-    if( Size > 0 )
     {
-        File.read( reinterpret_cast<char*>( Bytes.GetPtr() ), static_cast<std::streamsize>( Size ) );
-        if( File.gcount() != static_cast<std::streamsize>( Size ) )
-        {
-            Bytes.Clear();
-            return SaveDataStatus::IoError;
-        }
+        return SaveDataStatus::IoError;
     }
 
+    const xstring Path = MakePath( pName );
+    struct stat   Info;
+    if( ::stat( Path, &Info ) != 0 )
+    {
+        return MapError( errno );
+    }
+    if( ( Info.st_size < 0 ) || ( Info.st_size > S32_MAX ) )
+    {
+        return SaveDataStatus::IoError;
+    }
+
+    const s32 FileDescriptor = ::open( Path, O_RDONLY | O_CLOEXEC );
+    if( FileDescriptor < 0 )
+    {
+        return SaveDataStatus::IoError;
+    }
+
+    const s32 Size = static_cast<s32>( Info.st_size );
+    Bytes.SetCount( Size );
+    s32 Offset = 0;
+    while( Offset < Size )
+    {
+        const sptr Count = ::read( FileDescriptor, Bytes.GetPtr() + Offset, Size - Offset );
+        if( Count < 0 )
+        {
+            if( errno == EINTR )
+            {
+                continue;
+            }
+            break;
+        }
+        if( Count == 0 )
+        {
+            break;
+        }
+        Offset += static_cast<s32>( Count );
+    }
+
+    const s32 CloseResult = ::close( FileDescriptor );
+    if( ( Offset != Size ) || ( CloseResult != 0 ) )
+    {
+        Bytes.Clear();
+        return SaveDataStatus::IoError;
+    }
     return SaveDataStatus::Success;
 }
 
-//=========================================================================
+//==============================================================================
 
 SaveDataStatus SaveDataBackend::WriteAtomic( const char* pName, const xarray<u8>& Bytes )
 {
     if( !IsValidFileName( pName ) )
+    {
         return SaveDataStatus::IoError;
+    }
 
-    const SaveDataStatus RootStatus = EnsureRootDirectory();
-    if( RootStatus != SaveDataStatus::Success )
-        return RootStatus;
+    const SaveDataStatus DirectoryStatus = EnsureDirectory( SaveDataRoot() );
+    if( DirectoryStatus != SaveDataStatus::Success )
+    {
+        return DirectoryStatus;
+    }
+
+    const SaveDataStatus TempDirectoryStatus = EnsureDirectory( SaveDataTempRoot() );
+    if( TempDirectoryStatus != SaveDataStatus::Success )
+    {
+        return TempDirectoryStatus;
+    }
 
     const SaveDataStatus SpaceStatus = CheckAvailableSpace( Bytes.GetCount() );
     if( SpaceStatus != SaveDataStatus::Success )
+    {
         return SpaceStatus;
-
-    const std::filesystem::path TargetPath = MakePath( pName );
-    const std::filesystem::path TempPath   = MakeTempPath( pName );
-
-    std::ofstream File( TempPath, std::ios::binary | std::ios::trunc );
-    if( !File )
-        return SaveDataStatus::IoError;
-
-    if( Bytes.GetCount() > 0 )
-    {
-        File.write( reinterpret_cast<const char*>( Bytes.GetPtr() ), Bytes.GetCount() );
     }
-    File.flush();
-    xbool WriteOK = File.good();
-    File.close();
-    WriteOK = WriteOK && !File.fail();
 
-    if( !WriteOK )
+    const xstring TargetPath = MakePath( pName );
+    const xstring TempPath   = MakeTempPath( pName );
+    const s32 FileDescriptor = ::open( TempPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666 );
+    if( FileDescriptor < 0 )
     {
-        std::error_code Error;
-        std::filesystem::remove( TempPath, Error );
         return SaveDataStatus::IoError;
     }
 
-    if( !SyncFile( TempPath ) )
+    const s32 Size = Bytes.GetCount();
+    s32 Offset = 0;
+    while( Offset < Size )
     {
-        std::error_code Error;
-        std::filesystem::remove( TempPath, Error );
+        const sptr Count = ::write( FileDescriptor, Bytes.GetPtr() + Offset, Size - Offset );
+        if( Count < 0 )
+        {
+            if( errno == EINTR )
+            {
+                continue;
+            }
+            break;
+        }
+        if( Count == 0 )
+        {
+            break;
+        }
+        Offset += static_cast<s32>( Count );
+    }
+
+    const xbool WriteOK = ( Offset == Size ) && ( ::fsync( FileDescriptor ) == 0 );
+    const s32 CloseResult = ::close( FileDescriptor );
+    if( !WriteOK || ( CloseResult != 0 ) )
+    {
+        ::unlink( TempPath );
         return SaveDataStatus::IoError;
     }
 
-    if( std::rename( TempPath.c_str(), TargetPath.c_str() ) != 0 )
+    if( ::rename( TempPath, TargetPath ) != 0 )
     {
-        const std::error_code Error( errno, std::generic_category() );
-        std::error_code       CleanupError;
-        std::filesystem::remove( TempPath, CleanupError );
+        const s32 Error = errno;
+        ::unlink( TempPath );
         return MapError( Error );
     }
 
@@ -361,24 +468,37 @@ SaveDataStatus SaveDataBackend::WriteAtomic( const char* pName, const xarray<u8>
     {
         return SaveDataStatus::IoError;
     }
-
     return SaveDataStatus::Success;
 }
 
-//=========================================================================
+//==============================================================================
 
 SaveDataStatus SaveDataBackend::Delete( const char* pName )
 {
     if( !IsValidFileName( pName ) )
-        return SaveDataStatus::IoError;
-
-    std::error_code Error;
-    if( !std::filesystem::remove( MakePath( pName ), Error ) )
     {
-        return Error ? MapError( Error ) : SaveDataStatus::NotFound;
+        return SaveDataStatus::IoError;
     }
 
+    const xstring Path = MakePath( pName );
+    if( ::unlink( Path ) != 0 )
+    {
+        const s32 Error = errno;
+        if( ( Error == EISDIR ) || ( Error == EPERM ) )
+        {
+            struct stat Info;
+            if( ( ::lstat( Path, &Info ) == 0 ) && S_ISDIR( Info.st_mode ) )
+            {
+                if( ::rmdir( Path ) == 0 )
+                {
+                    return SaveDataStatus::Success;
+                }
+                return MapError( errno );
+            }
+        }
+        return MapError( Error );
+    }
     return SaveDataStatus::Success;
 }
 
-//=========================================================================
+//==============================================================================

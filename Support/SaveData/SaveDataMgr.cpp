@@ -1,12 +1,12 @@
-//=========================================================================
+//==============================================================================
 //
 //  SaveDataMgr.cpp
 //
-//=========================================================================
+//==============================================================================
 
-//=========================================================================
+//==============================================================================
 //  INCLUDES
-//=========================================================================
+//==============================================================================
 
 #include "SaveDataMgr.hpp"
 #include "Backend/SaveDataBackend.hpp"
@@ -14,36 +14,37 @@
 #include "StateMgr/StateMgr.hpp"
 #include "x_files/x_workers.hpp"
 
-#include <algorithm>
-#include <deque>
-#include <memory>
-#include <vector>
-
-//=========================================================================
+//==============================================================================
 //  CONSTANTS
-//=========================================================================
+//==============================================================================
 
 static const char* SETTINGS_FILE_NAME             = "AREA-51-SETTINGS";
 static const char* PROFILE_FILE_PREFIX            = "AREA-51-PROFILE";
 static const s32   SAVE_DATA_PROFILE_CAPACITY     = 32;
 static const s32   SAVE_DATA_MAX_PENDING_REQUESTS = 16;
 
-//=========================================================================
+//==============================================================================
 //  DATA
-//=========================================================================
+//==============================================================================
 
-struct SaveDataMgr::Impl
+struct SaveDataMgr::Implementation
 {
     struct Request
     {
         Request( void ) :
             Owner   ( NULL ),
+            pCallback( NULL ),
             PlayerID( -1 )
         {
         }
 
+        ~Request( void )
+        {
+            delete pCallback;
+        }
+
         void*                Owner;
-        CompletionCallback   Callback;
+        CompletionCallback*  pCallback;
         SaveDataResult       Result;
         s32                  PlayerID;
         profile_info         ProfileInfo;
@@ -52,7 +53,7 @@ struct SaveDataMgr::Impl
         xarray<profile_info> Profiles;
     };
 
-    Impl( void ) :
+    Implementation( void ) :
         Initialized      ( FALSE ),
         Job              ( HNULL ),
         CompletionPending( FALSE )
@@ -68,14 +69,14 @@ struct SaveDataMgr::Impl
     }
 
     static void ProcessRequest( void* pData );
-    static void StartNext     ( Impl& State );
-    static void Add           ( Impl& State, Request& Request );
+    static void StartNext     ( Implementation& State );
+    static void Add           ( Implementation& State, Request& Request );
 
     SaveDataBackend      Backend;
     xbool                Initialized;
     xhandle              Job;
     xbool                CompletionPending;
-    std::deque<Request>  Requests;
+    xarray<Request*>     Requests;
     xarray<profile_info> Profiles;
     profile_info         SelectedProfiles[SM_PROFILE_COUNT];
     SaveDataResult       LastResult;
@@ -83,9 +84,9 @@ struct SaveDataMgr::Impl
 
 SaveDataMgr g_SaveDataMgr;
 
-//=========================================================================
+//==============================================================================
 //  HELPER FUNCTIONS
-//=========================================================================
+//==============================================================================
 
 static
 xstring GetProfileFileName( s32 ProfileID )
@@ -93,7 +94,7 @@ xstring GetProfileFileName( s32 ProfileID )
     return xstring( xfs( "%s%05d", PROFILE_FILE_PREFIX, ProfileID ) );
 }
 
-//=========================================================================
+//==============================================================================
 
 static
 xbool ParseProfileID( const char* pName, s32& ProfileID )
@@ -125,59 +126,62 @@ xbool ParseProfileID( const char* pName, s32& ProfileID )
     return TRUE;
 }
 
-//=========================================================================
+//==============================================================================
 
 static
-SaveDataStatus ReadProfile( SaveDataBackend& Backend,
-                            const char* pName,
-                            player_profile& Profile,
+SaveDataStatus ReadProfile( SaveDataBackend&      Backend,
+                            const char*           pName,
+                            player_profile&       Profile,
                             SaveDataProfileDates& Dates )
 {
-    xarray<u8>           Bytes;
+    xarray<u8> Bytes;
     const SaveDataStatus Status = Backend.Read( pName, Bytes );
     if( Status != SaveDataStatus::Success )
+    {
         return Status;
+    }
 
     xstring Error;
     if( !SaveDataCodec::DecodeProfile( Bytes, Profile, Dates, Error ) )
     {
-        LOG_WARNING( "SaveDataMgr", "Rejected profile: %s", (const char*)Error );
+        x_DebugMsg( "SaveDataMgr: Rejected profile: %s\n", (const char*)Error );
         return SaveDataStatus::Corrupt;
     }
     return SaveDataStatus::Success;
 }
 
-//=========================================================================
+//==============================================================================
 
 static
-SaveDataStatus WriteProfile( SaveDataBackend& Backend,
-                             const char* pName,
-                             const player_profile& Profile,
+SaveDataStatus WriteProfile( SaveDataBackend&            Backend,
+                             const char*                 pName,
+                             const player_profile&       Profile,
                              const SaveDataProfileDates& Dates )
 {
     xarray<u8> Bytes;
     xstring    Error;
     if( !SaveDataCodec::EncodeProfile( Profile, Dates, Bytes, Error ) )
     {
-        LOG_WARNING( "SaveDataMgr", "Rejected profile: %s", (const char*)Error );
+        x_DebugMsg( "SaveDataMgr: Rejected profile: %s\n", (const char*)Error );
         return SaveDataStatus::IoError;
     }
     return Backend.WriteAtomic( pName, Bytes );
 }
 
-//=========================================================================
+//==============================================================================
 
 static
 SaveDataStatus ScanProfiles( SaveDataBackend& Backend, xarray<profile_info>& Profiles )
 {
     xarray<SaveDataFileInfo> Files;
-    const SaveDataStatus        ListStatus = Backend.List( Files );
+    const SaveDataStatus ListStatus = Backend.List( Files );
     if( ListStatus != SaveDataStatus::Success )
     {
         return ListStatus;
     }
 
-    std::vector<profile_info> SortedProfiles;
+    Profiles.Clear();
+    Profiles.SetCapacity( SAVE_DATA_PROFILE_CAPACITY );
     for( s32 i = 0; i < Files.GetCount(); i++ )
     {
         s32 ProfileID = -1;
@@ -189,17 +193,17 @@ SaveDataStatus ScanProfiles( SaveDataBackend& Backend, xarray<profile_info>& Pro
         profile_info Info = {};
         Info.ProfileID    = ProfileID;
 
-        std::unique_ptr<player_profile> Profile( new player_profile );
-        SaveDataProfileDates         Dates;
-        const SaveDataStatus            Status = ReadProfile( Backend, Files[i].Name, *Profile, Dates );
+        player_profile*      pProfile = new player_profile;
+        SaveDataProfileDates Dates;
+        const SaveDataStatus Status = ReadProfile( Backend, Files[i].Name, *pProfile, Dates );
 
         if( Status == SaveDataStatus::Success )
         {
             Info.CreationDate = Dates.CreationDate;
             Info.ModifiedDate = Dates.ModifiedDate;
             Info.bDamaged     = FALSE;
-            Info.Name         = xwstring( Profile->GetProfileName() );
-            Info.Hash         = Profile->GetHash();
+            Info.Name         = xwstring( pProfile->GetProfileName() );
+            Info.Hash         = pProfile->GetHash();
         }
         else
         {
@@ -207,22 +211,20 @@ SaveDataStatus ScanProfiles( SaveDataBackend& Backend, xarray<profile_info>& Pro
             Info.Name     = xwstring( xfs( "Profile %d", ProfileID + 1 ) );
             Info.Hash     = 0;
         }
-        SortedProfiles.push_back( Info );
+        delete pProfile;
+
+        s32 Index = 0;
+        while( ( Index < Profiles.GetCount() ) && ( Profiles[Index].ProfileID < ProfileID ) )
+        {
+            Index++;
+        }
+        Profiles.Insert( Index, Info );
     }
 
-    std::sort( SortedProfiles.begin(), SortedProfiles.end(),
-               []( const profile_info& A, const profile_info& B ) { return A.ProfileID < B.ProfileID; } );
-
-    Profiles.Clear();
-    Profiles.SetCapacity( SAVE_DATA_PROFILE_CAPACITY );
-    for( const profile_info& Info : SortedProfiles )
-    {
-        Profiles.Append() = Info;
-    }
     return SaveDataStatus::Success;
 }
 
-//=========================================================================
+//==============================================================================
 
 static
 s32 FindFreeProfileID( const xarray<profile_info>& Profiles )
@@ -236,6 +238,7 @@ s32 FindFreeProfileID( const xarray<profile_info>& Profiles )
             Used[ID] = TRUE;
         }
     }
+
     for( s32 ID = 0; ID < SAVE_DATA_PROFILE_CAPACITY; ID++ )
     {
         if( !Used[ID] )
@@ -246,12 +249,14 @@ s32 FindFreeProfileID( const xarray<profile_info>& Profiles )
     return -1;
 }
 
-//=========================================================================
+//==============================================================================
+//  REQUEST PROCESSING
+//==============================================================================
 
-void SaveDataMgr::Impl::ProcessRequest( void* pData )
+void SaveDataMgr::Implementation::ProcessRequest( void* pData )
 {
-    SaveDataMgr::Impl::Request& Request = *(SaveDataMgr::Impl::Request*)pData;
-    SaveDataBackend             Backend;
+    SaveDataMgr::Implementation::Request& Request = *(SaveDataMgr::Implementation::Request*)pData;
+    SaveDataBackend Backend;
     Request.Result.Status = SaveDataStatus::IoError;
 
     if( Backend.Init() != SaveDataStatus::Success )
@@ -279,9 +284,9 @@ void SaveDataMgr::Impl::ProcessRequest( void* pData )
                     break;
                 }
 
-                Request.Result.ProfileID            = ProfileID;
-                Request.ProfileInfo.ProfileID       = ProfileID;
-                const u64                     Now   = eng_GetDate();
+                Request.Result.ProfileID      = ProfileID;
+                Request.ProfileInfo.ProfileID = ProfileID;
+                const u64 Now = eng_GetDate();
                 const SaveDataProfileDates Dates = { Now, Now };
                 Request.Result.Status =
                     WriteProfile( Backend, GetProfileFileName( ProfileID ), Request.Profile, Dates );
@@ -308,12 +313,15 @@ void SaveDataMgr::Impl::ProcessRequest( void* pData )
 
         case SaveDataOperation::SaveProfile:
         {
-            std::unique_ptr<player_profile> Previous( new player_profile );
-            SaveDataProfileDates         Dates;
-            const xstring                   Name = GetProfileFileName( Request.ProfileInfo.ProfileID );
-            Request.Result.Status                = ReadProfile( Backend, Name, *Previous, Dates );
+            player_profile* pPrevious = new player_profile;
+            SaveDataProfileDates Dates;
+            const xstring Name = GetProfileFileName( Request.ProfileInfo.ProfileID );
+            Request.Result.Status = ReadProfile( Backend, Name, *pPrevious, Dates );
+            delete pPrevious;
             if( Request.Result.Status != SaveDataStatus::Success )
+            {
                 break;
+            }
 
             Dates.ModifiedDate    = eng_GetDate();
             Request.Result.Status = WriteProfile( Backend, Name, Request.Profile, Dates );
@@ -355,16 +363,16 @@ void SaveDataMgr::Impl::ProcessRequest( void* pData )
     }
 }
 
-//=========================================================================
+//==============================================================================
 
-void SaveDataMgr::Impl::StartNext( Impl& State )
+void SaveDataMgr::Implementation::StartNext( Implementation& State )
 {
-    if( State.Job.IsNonNull() || State.Requests.empty() )
+    if( State.Job.IsNonNull() || ( State.Requests.GetCount() == 0 ) )
     {
         return;
     }
 
-    SaveDataMgr::Impl::Request& Request = State.Requests.front();
+    Request& Request = *State.Requests[0];
     if( !x_WorkerJobSubmit( ProcessRequest, &Request, "SaveData", State.Job ) )
     {
         Request.Result.Status   = SaveDataStatus::Busy;
@@ -372,108 +380,113 @@ void SaveDataMgr::Impl::StartNext( Impl& State )
     }
 }
 
-//=========================================================================
+//==============================================================================
 
-void SaveDataMgr::Impl::Add( Impl& State, Request& Request )
+void SaveDataMgr::Implementation::Add( Implementation& State, Request& Request )
 {
-    if( (s32)State.Requests.size() >= SAVE_DATA_MAX_PENDING_REQUESTS )
+    if( State.Requests.GetCount() >= SAVE_DATA_MAX_PENDING_REQUESTS )
     {
         State.LastResult.Operation = Request.Result.Operation;
         State.LastResult.Status    = SaveDataStatus::Busy;
         State.LastResult.ProfileID = Request.Result.ProfileID;
-        if( Request.Callback )
+        if( Request.pCallback )
         {
-            Request.Callback( State.LastResult );
+            Request.pCallback->Invoke();
         }
+        delete &Request;
         return;
     }
 
-    State.Requests.push_back( Request );
+    State.Requests.Append( &Request );
     StartNext( State );
 }
 
-//=========================================================================
+//==============================================================================
 //  IMPLEMENTATION
-//=========================================================================
+//==============================================================================
 
 SaveDataMgr::SaveDataMgr( void ) :
-    m_pImpl( NULL )
+    m_pImplementation( NULL )
 {
 }
 
-//=========================================================================
+//==============================================================================
 
 SaveDataMgr::~SaveDataMgr( void )
 {
     Kill();
-    delete m_pImpl;
-    m_pImpl = NULL;
+    delete m_pImplementation;
+    m_pImplementation = NULL;
 }
 
-//=========================================================================
+//==============================================================================
 
 void SaveDataMgr::Init( void )
 {
-    if( !m_pImpl )
+    if( !m_pImplementation )
     {
-        m_pImpl = new Impl;
+        m_pImplementation = new Implementation;
     }
-    if( m_pImpl->Initialized )
+    if( m_pImplementation->Initialized )
     {
         return;
     }
-    m_pImpl->Initialized = ( m_pImpl->Backend.Init() == SaveDataStatus::Success );
-    m_pImpl->Job         = xhandle( HNULL );
+    m_pImplementation->Initialized = ( m_pImplementation->Backend.Init() == SaveDataStatus::Success );
+    m_pImplementation->Job         = xhandle( HNULL );
 }
 
-//=========================================================================
+//==============================================================================
 
 void SaveDataMgr::Kill( void )
 {
-    if( !m_pImpl )
+    if( !m_pImplementation )
     {
         return;
     }
-    if( m_pImpl->Job.IsNonNull() )
+    if( m_pImplementation->Job.IsNonNull() )
     {
-        x_WorkerJobWait( m_pImpl->Job );
-        x_WorkerJobRelease( m_pImpl->Job );
-        m_pImpl->Job = xhandle( HNULL );
+        x_WorkerJobWait( m_pImplementation->Job );
+        x_WorkerJobRelease( m_pImplementation->Job );
+        m_pImplementation->Job = xhandle( HNULL );
     }
-    m_pImpl->Requests.clear();
-    m_pImpl->CompletionPending = FALSE;
-    m_pImpl->Backend.Kill();
-    m_pImpl->Initialized = FALSE;
+    for( s32 i = 0; i < m_pImplementation->Requests.GetCount(); i++ )
+    {
+        delete m_pImplementation->Requests[i];
+    }
+    m_pImplementation->Requests.Clear();
+    m_pImplementation->CompletionPending = FALSE;
+    m_pImplementation->Backend.Kill();
+    m_pImplementation->Initialized = FALSE;
 }
 
-//=========================================================================
+//==============================================================================
 
 void SaveDataMgr::Update( f32 DeltaTime )
 {
     (void)DeltaTime;
-    ASSERT( m_pImpl && m_pImpl->Initialized );
-    Impl::StartNext( *m_pImpl );
-    if( m_pImpl->Job.IsNonNull() )
+    ASSERT( m_pImplementation && m_pImplementation->Initialized );
+    Implementation::StartNext( *m_pImplementation );
+    if( m_pImplementation->Job.IsNonNull() )
     {
-        if( !x_WorkerJobIsDone( m_pImpl->Job ) )
+        if( !x_WorkerJobIsDone( m_pImplementation->Job ) )
         {
             return;
         }
 
-        x_WorkerJobWait( m_pImpl->Job );
-        x_WorkerJobRelease( m_pImpl->Job );
-        m_pImpl->Job               = xhandle( HNULL );
-        m_pImpl->CompletionPending = TRUE;
+        x_WorkerJobWait( m_pImplementation->Job );
+        x_WorkerJobRelease( m_pImplementation->Job );
+        m_pImplementation->Job               = xhandle( HNULL );
+        m_pImplementation->CompletionPending = TRUE;
     }
 
-    if( !m_pImpl->CompletionPending )
+    if( !m_pImplementation->CompletionPending )
     {
         return;
     }
-    m_pImpl->CompletionPending = FALSE;
+    m_pImplementation->CompletionPending = FALSE;
 
-    Impl::Request& Request = m_pImpl->Requests.front();
-    m_pImpl->LastResult    = Request.Result;
+    Implementation::Request& Request = *m_pImplementation->Requests[0];
+    m_pImplementation->LastResult    = Request.Result;
 
     if( Request.Result.Status == SaveDataStatus::Success )
     {
@@ -484,7 +497,7 @@ void SaveDataMgr::Update( f32 DeltaTime )
             case SaveDataOperation::SaveProfile:
             case SaveDataOperation::DeleteProfile:
             {
-                m_pImpl->Profiles = Request.Profiles;
+                m_pImplementation->Profiles = Request.Profiles;
             }
             break;
 
@@ -497,17 +510,17 @@ void SaveDataMgr::Update( f32 DeltaTime )
         if( ( Request.Result.Operation == SaveDataOperation::LoadProfile ) && ( Request.PlayerID >= 0 ) &&
             ( Request.PlayerID < SM_PROFILE_COUNT ) )
         {
-            g_StateMgr.GetPendingProfile()              = Request.Profile;
-            m_pImpl->SelectedProfiles[Request.PlayerID] = Request.ProfileInfo;
+            g_StateMgr.GetPendingProfile() = Request.Profile;
+            m_pImplementation->SelectedProfiles[Request.PlayerID] = Request.ProfileInfo;
         }
         else if( ( Request.Result.Operation == SaveDataOperation::CreateProfile ) && ( Request.PlayerID >= 0 ) &&
                  ( Request.PlayerID < SM_PROFILE_COUNT ) )
         {
-            for( s32 i = 0; i < m_pImpl->Profiles.GetCount(); i++ )
+            for( s32 i = 0; i < m_pImplementation->Profiles.GetCount(); i++ )
             {
-                if( m_pImpl->Profiles[i].ProfileID == Request.Result.ProfileID )
+                if( m_pImplementation->Profiles[i].ProfileID == Request.Result.ProfileID )
                 {
-                    m_pImpl->SelectedProfiles[Request.PlayerID] = m_pImpl->Profiles[i];
+                    m_pImplementation->SelectedProfiles[Request.PlayerID] = m_pImplementation->Profiles[i];
                     break;
                 }
             }
@@ -515,30 +528,32 @@ void SaveDataMgr::Update( f32 DeltaTime )
         else if( ( Request.Result.Operation == SaveDataOperation::SaveProfile ) && ( Request.PlayerID >= 0 ) &&
                  ( Request.PlayerID < SM_PROFILE_COUNT ) )
         {
-            for( s32 i = 0; i < m_pImpl->Profiles.GetCount(); i++ )
+            for( s32 i = 0; i < m_pImplementation->Profiles.GetCount(); i++ )
             {
-                if( m_pImpl->Profiles[i].ProfileID == Request.ProfileInfo.ProfileID )
+                if( m_pImplementation->Profiles[i].ProfileID == Request.ProfileInfo.ProfileID )
                 {
-                    m_pImpl->SelectedProfiles[Request.PlayerID] = m_pImpl->Profiles[i];
+                    m_pImplementation->SelectedProfiles[Request.PlayerID] = m_pImplementation->Profiles[i];
                     break;
                 }
             }
             player_profile& ActiveProfile = g_StateMgr.GetActiveProfile( Request.PlayerID );
-            if( x_memcmp(&ActiveProfile, &Request.Profile, sizeof(ActiveProfile)) == 0 )
+            if( x_memcmp( &ActiveProfile, &Request.Profile, sizeof( ActiveProfile ) ) == 0 )
+            {
                 ActiveProfile.Checksum();
+            }
         }
         else if( Request.Result.Operation == SaveDataOperation::DeleteProfile )
         {
             for( s32 i = 0; i < SM_PROFILE_COUNT; i++ )
             {
-                if( m_pImpl->SelectedProfiles[i].ProfileID == Request.ProfileInfo.ProfileID )
+                if( m_pImplementation->SelectedProfiles[i].ProfileID == Request.ProfileInfo.ProfileID )
                 {
-                    m_pImpl->SelectedProfiles[i].bDamaged     = FALSE;
-                    m_pImpl->SelectedProfiles[i].ProfileID    = -1;
-                    m_pImpl->SelectedProfiles[i].Hash         = 0;
-                    m_pImpl->SelectedProfiles[i].CreationDate = 0;
-                    m_pImpl->SelectedProfiles[i].ModifiedDate = 0;
-                    m_pImpl->SelectedProfiles[i].Name.Clear();
+                    m_pImplementation->SelectedProfiles[i].bDamaged     = FALSE;
+                    m_pImplementation->SelectedProfiles[i].ProfileID    = -1;
+                    m_pImplementation->SelectedProfiles[i].Hash         = 0;
+                    m_pImplementation->SelectedProfiles[i].CreationDate = 0;
+                    m_pImplementation->SelectedProfiles[i].ModifiedDate = 0;
+                    m_pImplementation->SelectedProfiles[i].Name.Clear();
                 }
             }
         }
@@ -549,23 +564,25 @@ void SaveDataMgr::Update( f32 DeltaTime )
         }
     }
 
-    CompletionCallback    Callback = Request.Callback;
-    const SaveDataResult Result   = Request.Result;
-    m_pImpl->Requests.pop_front();
-    Impl::StartNext( *m_pImpl );
-    if( Callback )
+    CompletionCallback* pCallback = Request.pCallback;
+    Request.pCallback = NULL;
+    m_pImplementation->Requests.Delete( 0 );
+    delete &Request;
+    Implementation::StartNext( *m_pImplementation );
+    if( pCallback )
     {
-        Callback( Result );
+        pCallback->Invoke();
     }
+    delete pCallback;
 }
 
-//=========================================================================
+//==============================================================================
 
 xbool SaveDataMgr::LoadStartupSettings( void )
 {
-    ASSERT( m_pImpl && m_pImpl->Initialized );
-    xarray<u8>           Bytes;
-    const SaveDataStatus ReadStatus = m_pImpl->Backend.Read( SETTINGS_FILE_NAME, Bytes );
+    ASSERT( m_pImplementation && m_pImplementation->Initialized );
+    xarray<u8> Bytes;
+    const SaveDataStatus ReadStatus = m_pImplementation->Backend.Read( SETTINGS_FILE_NAME, Bytes );
     if( ReadStatus != SaveDataStatus::Success )
     {
         return FALSE;
@@ -575,7 +592,7 @@ xbool SaveDataMgr::LoadStartupSettings( void )
     xstring         Error;
     if( !SaveDataCodec::DecodeSettings( Bytes, Settings, Error ) )
     {
-        LOG_WARNING( "SaveDataMgr::LoadStartupSettings", "Rejected settings: %s", (const char*)Error );
+        x_DebugMsg( "SaveDataMgr::LoadStartupSettings: Rejected settings: %s\n", (const char*)Error );
         return FALSE;
     }
 
@@ -583,100 +600,108 @@ xbool SaveDataMgr::LoadStartupSettings( void )
     return TRUE;
 }
 
-//=========================================================================
+//==============================================================================
 
 void SaveDataMgr::RefreshProfiles( void )
 {
-    QueueRefreshProfiles( NULL, CompletionCallback() );
+    QueueRefreshProfiles( NULL, NULL );
 }
 
-//=========================================================================
+//==============================================================================
 
 void SaveDataMgr::CancelCallbacks( void* pOwner )
 {
-    for( Impl::Request& Request : m_pImpl->Requests )
+    for( s32 i = 0; i < m_pImplementation->Requests.GetCount(); i++ )
     {
+        Implementation::Request& Request = *m_pImplementation->Requests[i];
         if( Request.Owner == pOwner )
         {
-            Request.Callback = CompletionCallback();
-            Request.Owner    = NULL;
+            delete Request.pCallback;
+            Request.pCallback = NULL;
+            Request.Owner     = NULL;
         }
     }
 }
 
-//=========================================================================
+//==============================================================================
 
 void SaveDataMgr::ClearCachedProfiles( void )
 {
-    m_pImpl->Profiles.Clear();
+    m_pImplementation->Profiles.Clear();
 }
 
-//=========================================================================
+//==============================================================================
 
 xbool SaveDataMgr::IsBusy( void ) const
 {
-    return m_pImpl && ( !m_pImpl->Requests.empty() || m_pImpl->Job.IsNonNull() );
+    return m_pImplementation &&
+           ( ( m_pImplementation->Requests.GetCount() != 0 ) || m_pImplementation->Job.IsNonNull() );
 }
 
-//=========================================================================
+//==============================================================================
 
 const SaveDataResult& SaveDataMgr::GetLastResult( void ) const
 {
-    return m_pImpl->LastResult;
+    return m_pImplementation->LastResult;
 }
 
-//=========================================================================
+//==============================================================================
 
 profile_info& SaveDataMgr::GetProfileInfo( s32 PlayerID )
 {
     ASSERT( ( PlayerID >= 0 ) && ( PlayerID < SM_PROFILE_COUNT ) );
-    return m_pImpl->SelectedProfiles[PlayerID];
+    return m_pImplementation->SelectedProfiles[PlayerID];
 }
 
-//=========================================================================
+//==============================================================================
 
 void SaveDataMgr::GetProfileNames( xarray<profile_info*>& Result )
 {
     Result.SetCount( 0 );
-    for( s32 i = 0; i < m_pImpl->Profiles.GetCount(); i++ )
+    for( s32 i = 0; i < m_pImplementation->Profiles.GetCount(); i++ )
     {
-        Result.Append( &m_pImpl->Profiles[i] );
+        Result.Append( &m_pImplementation->Profiles[i] );
     }
 }
 
-//=========================================================================
+//==============================================================================
 
-void SaveDataMgr::QueueRefreshProfiles( void* pOwner, CompletionCallback Callback )
+void SaveDataMgr::QueueRefreshProfiles( void* pOwner, CompletionCallback* pCallback )
 {
-    Impl::Request Request;
-    Request.Owner            = pOwner;
-    Request.Callback         = Callback;
-    Request.Result.Operation = SaveDataOperation::RefreshProfiles;
-    Impl::Add( *m_pImpl, Request );
+    Implementation::Request* pRequest = new Implementation::Request;
+    pRequest->Owner            = pOwner;
+    pRequest->pCallback        = pCallback;
+    pRequest->Result.Operation = SaveDataOperation::RefreshProfiles;
+    Implementation::Add( *m_pImplementation, *pRequest );
 }
 
-//=========================================================================
+//==============================================================================
 
-void SaveDataMgr::QueueCreateProfile( s32 PlayerID, void* pOwner, CompletionCallback Callback )
+void SaveDataMgr::QueueCreateProfile( s32 PlayerID, void* pOwner, CompletionCallback* pCallback )
 {
     ASSERT( ( PlayerID >= 0 ) && ( PlayerID < SM_PROFILE_COUNT ) );
-    Impl::Request Request;
+    Implementation::Request* pRequest = new Implementation::Request;
+    Implementation::Request& Request  = *pRequest;
     Request.Owner            = pOwner;
-    Request.Callback         = Callback;
+    Request.pCallback        = pCallback;
     Request.PlayerID         = PlayerID;
     Request.Profile          = g_StateMgr.GetPendingProfile();
     Request.Result.Operation = SaveDataOperation::CreateProfile;
-    Impl::Add( *m_pImpl, Request );
+    Implementation::Add( *m_pImplementation, Request );
 }
 
-//=========================================================================
+//==============================================================================
 
-void SaveDataMgr::QueueProfileOperation( SaveDataOperation Operation, const profile_info& Info, s32 PlayerID,
-                                           void* pOwner, CompletionCallback Callback )
+void SaveDataMgr::QueueProfileOperation( SaveDataOperation   Operation,
+                                         const profile_info& Info,
+                                         s32                 PlayerID,
+                                         void*               pOwner,
+                                         CompletionCallback* pCallback )
 {
-    Impl::Request Request;
+    Implementation::Request* pRequest = new Implementation::Request;
+    Implementation::Request& Request  = *pRequest;
     Request.Owner            = pOwner;
-    Request.Callback         = Callback;
+    Request.pCallback        = pCallback;
     Request.PlayerID         = PlayerID;
     Request.ProfileInfo      = Info;
     Request.Result.Operation = Operation;
@@ -685,34 +710,39 @@ void SaveDataMgr::QueueProfileOperation( SaveDataOperation Operation, const prof
     {
         Request.Profile = g_StateMgr.GetPendingProfile();
     }
-    Impl::Add( *m_pImpl, Request );
+    Implementation::Add( *m_pImplementation, Request );
 }
 
-//=========================================================================
+//==============================================================================
 
-void SaveDataMgr::QueueSaveSettings( void* pOwner, CompletionCallback Callback )
+void SaveDataMgr::QueueSaveSettings( void* pOwner, CompletionCallback* pCallback )
 {
-    Impl::Request Request;
+    Implementation::Request* pRequest = new Implementation::Request;
+    Implementation::Request& Request  = *pRequest;
     Request.Owner            = pOwner;
-    Request.Callback         = Callback;
+    Request.pCallback        = pCallback;
     Request.Settings         = g_StateMgr.GetPendingSettings();
     Request.Result.Operation = SaveDataOperation::SaveSettings;
-    Impl::Add( *m_pImpl, Request );
+    Implementation::Add( *m_pImplementation, Request );
 }
 
-//=========================================================================
+//==============================================================================
 
-void SaveDataMgr::QueueProfileSnapshot( const profile_info& Info, s32 PlayerID, const player_profile& Profile,
-                                         void* pOwner, CompletionCallback Callback )
+void SaveDataMgr::QueueProfileSnapshot( const profile_info& Info,
+                                        s32                 PlayerID,
+                                        const player_profile& Profile,
+                                        void*               pOwner,
+                                        CompletionCallback* pCallback )
 {
-    ASSERT( (PlayerID >= 0) && (PlayerID < SM_PROFILE_COUNT) );
-    Impl::Request Request;
+    ASSERT( ( PlayerID >= 0 ) && ( PlayerID < SM_PROFILE_COUNT ) );
+    Implementation::Request* pRequest = new Implementation::Request;
+    Implementation::Request& Request  = *pRequest;
     Request.Owner            = pOwner;
-    Request.Callback         = Callback;
+    Request.pCallback        = pCallback;
     Request.PlayerID         = PlayerID;
     Request.ProfileInfo      = Info;
     Request.Profile          = Profile;
     Request.Result.Operation = SaveDataOperation::SaveProfile;
     Request.Result.ProfileID = Info.ProfileID;
-    Impl::Add( *m_pImpl, Request );
+    Implementation::Add( *m_pImplementation, Request );
 }

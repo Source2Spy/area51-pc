@@ -1,25 +1,25 @@
-//=========================================================================
+//==============================================================================
 //
 //  SaveDataBackend_Windows.cpp
 //
-//=========================================================================
+//==============================================================================
 
-//=========================================================================
+//==============================================================================
 //  INCLUDES
-//=========================================================================
+//==============================================================================
 
 #include "SaveData/Backend/SaveDataBackend.hpp"
 #include <windows.h>
 
-//=========================================================================
+//==============================================================================
 //  LOCAL STORAGE
-//=========================================================================
+//==============================================================================
 
 static xstring s_RootDirectory;
 
-//=========================================================================
+//==============================================================================
 //  HELPER FUNCTIONS
-//=========================================================================
+//==============================================================================
 
 static
 xstring SaveDataRoot( void )
@@ -28,7 +28,7 @@ xstring SaveDataRoot( void )
                                        : xstring( "SAVES" );
 }
 
-//=========================================================================
+//==============================================================================
 
 static
 xstring SaveDataTempRoot( void )
@@ -36,7 +36,7 @@ xstring SaveDataTempRoot( void )
     return xstring( xfs( "%s\\.tmp", (const char*)SaveDataRoot() ) );
 }
 
-//=========================================================================
+//==============================================================================
 
 static
 xstring MakePath( const char* pName )
@@ -44,7 +44,7 @@ xstring MakePath( const char* pName )
     return xstring( xfs( "%s\\%s", (const char*)SaveDataRoot(), pName ) );
 }
 
-//=========================================================================
+//==============================================================================
 
 static
 xstring MakeTempPath( const char* pName )
@@ -52,7 +52,7 @@ xstring MakeTempPath( const char* pName )
     return xstring( xfs( "%s\\%s.tmp", (const char*)SaveDataTempRoot(), pName ) );
 }
 
-//=========================================================================
+//==============================================================================
 
 static
 SaveDataStatus MapError( DWORD Error )
@@ -61,20 +61,35 @@ SaveDataStatus MapError( DWORD Error )
     {
         case ERROR_FILE_NOT_FOUND:
         case ERROR_PATH_NOT_FOUND:
+        {
             return SaveDataStatus::NotFound;
+        }
+        break;
+
         case ERROR_DISK_FULL:
         case ERROR_HANDLE_DISK_FULL:
+        {
             return SaveDataStatus::NoSpace;
+        }
+        break;
+
         case ERROR_ACCESS_DENIED:
         case ERROR_SHARING_VIOLATION:
         case ERROR_LOCK_VIOLATION:
+        {
             return SaveDataStatus::AccessDenied;
+        }
+        break;
+
         default:
+        {
             return SaveDataStatus::IoError;
+        }
+        break;
     }
 }
 
-//=========================================================================
+//==============================================================================
 
 static
 SaveDataStatus CheckAvailableSpace( s32 RequiredBytes )
@@ -93,7 +108,7 @@ SaveDataStatus CheckAvailableSpace( s32 RequiredBytes )
     return Available.QuadPart < static_cast<u64>( RequiredBytes ) ? SaveDataStatus::NoSpace : SaveDataStatus::Success;
 }
 
-//=========================================================================
+//==============================================================================
 
 static
 xbool HasTempSuffix( const char* pName )
@@ -102,7 +117,7 @@ xbool HasTempSuffix( const char* pName )
     return ( Length > 4 ) && ( x_stricmp( pName + Length - 4, ".tmp" ) == 0 );
 }
 
-//=========================================================================
+//==============================================================================
 
 static
 xbool IsValidFileName( const char* pName )
@@ -124,7 +139,7 @@ xbool IsValidFileName( const char* pName )
     return TRUE;
 }
 
-//=========================================================================
+//==============================================================================
 
 static
 SaveDataStatus EnsureDirectory( const char* pPath )
@@ -146,7 +161,7 @@ SaveDataStatus EnsureDirectory( const char* pPath )
                : SaveDataStatus::IoError;
 }
 
-//=========================================================================
+//==============================================================================
 
 static
 void RecoverInterruptedWrites( void )
@@ -172,16 +187,16 @@ void RecoverInterruptedWrites( void )
     FindClose( Find );
 }
 
-//=========================================================================
+//==============================================================================
 //  IMPLEMENTATION
-//=========================================================================
+//==============================================================================
 
 void SaveDataBackend_SetRootDirectory( const char* pRootDir )
 {
     s_RootDirectory = pRootDir ? pRootDir : "";
 }
 
-//=========================================================================
+//==============================================================================
 
 SaveDataStatus SaveDataBackend::Init( void )
 {
@@ -201,13 +216,13 @@ SaveDataStatus SaveDataBackend::Init( void )
     return SaveDataStatus::Success;
 }
 
-//=========================================================================
+//==============================================================================
 
 void SaveDataBackend::Kill( void )
 {
 }
 
-//=========================================================================
+//==============================================================================
 
 SaveDataStatus SaveDataBackend::List( xarray<SaveDataFileInfo>& Files )
 {
@@ -254,7 +269,7 @@ SaveDataStatus SaveDataBackend::List( xarray<SaveDataFileInfo>& Files )
     return SaveDataStatus::Success;
 }
 
-//=========================================================================
+//==============================================================================
 
 SaveDataStatus SaveDataBackend::Read( const char* pName, xarray<u8>& Bytes )
 {
@@ -300,7 +315,7 @@ SaveDataStatus SaveDataBackend::Read( const char* pName, xarray<u8>& Bytes )
     return SaveDataStatus::Success;
 }
 
-//=========================================================================
+//==============================================================================
 
 SaveDataStatus SaveDataBackend::WriteAtomic( const char* pName, const xarray<u8>& Bytes )
 {
@@ -346,7 +361,9 @@ SaveDataStatus SaveDataBackend::WriteAtomic( const char* pName, const xarray<u8>
 
     DWORD Error = WriteOK ? ERROR_SUCCESS : GetLastError();
     if( WriteOK && ( BytesWritten != (DWORD)Bytes.GetCount() ) )
+    {
         Error = ERROR_WRITE_FAULT;
+    }
     if( !CloseHandle( File ) && WriteOK && Error == ERROR_SUCCESS )
     {
         WriteOK = FALSE;
@@ -367,7 +384,7 @@ SaveDataStatus SaveDataBackend::WriteAtomic( const char* pName, const xarray<u8>
     return SaveDataStatus::Success;
 }
 
-//=========================================================================
+//==============================================================================
 
 SaveDataStatus SaveDataBackend::Delete( const char* pName )
 {
