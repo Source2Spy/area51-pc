@@ -7,6 +7,7 @@ def shaderKitDirectory = project.findProperty('A51_SHADER_KIT') ?: rootProject.f
 def nativeLibraryDirectory = project.findProperty('A51_NATIVE_LIB_DIR')
 def releaseDebuggable = (project.findProperty('A51_RELEASE_DEBUGGABLE') ?: 'false').toBoolean()
 def requireBuildKey = project.findProperty('A51_REQUIRE_BUILD_KEY') ?: 'OFF'
+def enableLto = project.findProperty('A51_ENABLE_LTO') ?: 'OFF'
 def releaseKeystore = System.getenv('ANDROID_RELEASE_KEYSTORE')
 def releaseKeystorePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD')
 
@@ -28,6 +29,7 @@ android {
                     arguments '-DA51_BUILD_SELECTED_APPS=ON',
                               '-DA51_ENABLE_QT=OFF',
                               '-DA51_BUILD_WINDOWS_TARGETS=OFF',
+                              "-DA51_ENABLE_LTO=${enableLto}",
                               "-DA51_REQUIRE_BUILD_KEY=${requireBuildKey}",
                               "-DA51_SHADER_KIT=${shaderKitDirectory}"
                     abiFilters 'arm64-v8a'

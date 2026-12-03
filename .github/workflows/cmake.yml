@@ -107,7 +107,7 @@ jobs:
             umask 077
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_RELEASE_KEYSTORE"
           fi
-          gradle --no-daemon --max-workers=4 --stacktrace -PA51_REQUIRE_BUILD_KEY="$A51_REQUIRE_BUILD_KEY" :app:assembleRelease
+          gradle --no-daemon --max-workers=4 --stacktrace -PA51_ENABLE_LTO=ON -PA51_REQUIRE_BUILD_KEY="$A51_REQUIRE_BUILD_KEY" :app:assembleRelease
           test -s app/build/outputs/apk/release/app-release.apk
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
 

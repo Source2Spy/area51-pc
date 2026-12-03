@@ -60,6 +60,12 @@ function( a51_add_project TargetName ProjectType )
         message( FATAL_ERROR "Unknown A51 project type for ${TargetName}: ${ProjectType}" )
     endif()
 
+    # IPO is a target property, not an interface usage requirement.
+    # Keep it Release-only and do not enable it globally for bundled libraries.
+    if( A51_ENABLE_LTO )
+        set_property( TARGET ${TargetName} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE )
+    endif()
+
     target_include_directories( ${TargetName} PRIVATE
         "${CMAKE_SOURCE_DIR}"
         "${CMAKE_SOURCE_DIR}/xCore"

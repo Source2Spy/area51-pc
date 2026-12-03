@@ -15,6 +15,11 @@ if( NOT A51_JOBS )
 endif()
 get_filename_component( _source_dir "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE )
 
+set( _game_configure_options )
+if( DEFINED A51_ENABLE_LTO )
+    list( APPEND _game_configure_options "-DA51_ENABLE_LTO=${A51_ENABLE_LTO}" )
+endif()
+
 execute_process(
     COMMAND "${CMAKE_COMMAND}" --preset shader-tools
     WORKING_DIRECTORY "${_source_dir}"
@@ -26,6 +31,7 @@ execute_process(
 execute_process(
     COMMAND "${CMAKE_COMMAND}" --preset "${A51_PRESET}"
         "-DA51_SHADER_KIT=${_source_dir}/build/shaders/GameApp/release"
+        ${_game_configure_options}
     WORKING_DIRECTORY "${_source_dir}"
     COMMAND_ERROR_IS_FATAL ANY )
 execute_process(
