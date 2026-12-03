@@ -156,8 +156,8 @@ if( CMAKE_CXX_COMPILER_ID MATCHES "MSVC" )
     target_compile_options( a51_build_options INTERFACE
         "$<$<CONFIG:Debug>:/Od>"
         "$<$<CONFIG:OptDebug>:/O2>"
-        "$<$<CONFIG:QA>:/Ox>"
-        "$<$<CONFIG:Release>:/Ox>"
+        "$<$<CONFIG:QA>:/O2>"
+        "$<$<CONFIG:Release>:/O2>"
         "$<$<STREQUAL:$<CONFIG>,EDITOR-Debug>:/Od>"
     )
 
