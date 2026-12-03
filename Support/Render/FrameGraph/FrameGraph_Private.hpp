@@ -77,11 +77,29 @@ struct FrameGraphBuilder::PassAccess
 
 struct FrameGraphBuilder::Pass
 {
+    enum
+    {
+        RESOURCE_USE_LOOKUP_THRESHOLD = 16
+    };
+
+    struct ResourceUse
+    {
+        u32   Resource    = 0xffffffffu;
+        s32   AccessIndex = -1;
+        xbool Read        = FALSE;
+        xbool Write       = FALSE;
+    };
+
     Pass( void );
 
     ~Pass( void );
 
     void Reset( void );
+
+    const ResourceUse* FindResourceUse( u32 ResourceIndex ) const;
+    ResourceUse*       GetResourceUse( u32 ResourceIndex );
+    ResourceUse*       AddIndexedAccess( u32 ResourceIndex, u32 Access, xbool Read );
+    s32                FindResourceUseSlot( u32 ResourceIndex ) const;
 
     RenderPassDesc       Desc;
     RenderPassPayload*   pPayload;
@@ -90,6 +108,7 @@ struct FrameGraphBuilder::Pass
     xarray<u32>          Reads;
     xarray<u32>          Writes;
     xarray<PassAccess>   Accesses;
+    xarray<ResourceUse>  ResourceUses;
     u32                  GroupEnd;
     rtarget_store_op     ColorStore[3];
     rtarget_store_op     DepthStore;
@@ -295,6 +314,7 @@ FrameGraphBuilder::Pass::Pass( void )
       Reads(),
       Writes(),
       Accesses(),
+      ResourceUses(),
       KeepAlive( FALSE ),
       Live( FALSE )
 {
@@ -319,6 +339,7 @@ void FrameGraphBuilder::Pass::Reset( void )
     Reads.SetCount( 0 );
     Writes.SetCount( 0 );
     Accesses.SetCount( 0 );
+    ResourceUses.SetCount( 0 );
     KeepAlive = FALSE;
     Live      = FALSE;
 }

@@ -692,6 +692,7 @@ private:
     struct PassAccess;
     struct Pass;
     struct TransferData;
+    struct TransferBatchData;
 
     enum ExternalImportKind
     {
@@ -805,6 +806,7 @@ private:
     static xbool     ValidateResourceAccess( const shader_resource& Resource,
                                              shader_resource_access Access, void* pContext );
     static xbool     ExecuteTransfer( RenderPassContext& Context, const TransferData& Data );
+    static xbool     ExecuteTransferBatch( RenderPassContext& Context, const TransferBatchData& Data );
 
     //-------------------------------------------------------------------------
     //  DATA

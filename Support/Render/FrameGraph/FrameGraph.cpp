@@ -1171,6 +1171,12 @@ xbool FrameGraphBuilder::PassDeclaresRead( RenderPassId PassId, RenderResourceHa
 
     const Pass& PassData = *m_Passes[PassId];
 
+    if( PassData.ResourceUses.GetCount() )
+    {
+        const Pass::ResourceUse* pUse = PassData.FindResourceUse( ResourceHandle.Index );
+        return pUse && pUse->Read;
+    }
+
     for( s32 i = 0; i < PassData.Reads.GetCount(); ++i )
     {
         if( PassData.Reads[i] == ResourceHandle.Index )
@@ -1192,6 +1198,12 @@ xbool FrameGraphBuilder::PassDeclaresWrite( RenderPassId PassId, RenderResourceH
     }
 
     const Pass& PassData = *m_Passes[PassId];
+
+    if( PassData.ResourceUses.GetCount() )
+    {
+        const Pass::ResourceUse* pUse = PassData.FindResourceUse( ResourceHandle.Index );
+        return pUse && pUse->Write;
+    }
 
     for( s32 i = 0; i < PassData.Writes.GetCount(); ++i )
     {
@@ -1217,6 +1229,13 @@ xbool FrameGraphBuilder::PassDeclaresAccess( RenderPassId         PassId,
 
     const Pass& PassData = *m_Passes[PassId];
 
+    if( PassData.ResourceUses.GetCount() )
+    {
+        const Pass::ResourceUse* pUse = PassData.FindResourceUse( ResourceHandle.Index );
+        return pUse && pUse->AccessIndex >= 0 &&
+               ( PassData.Accesses[pUse->AccessIndex].Flags & Access ) == Access;
+    }
+
     for( s32 i = 0; i < PassData.Accesses.GetCount(); ++i )
     {
         const PassAccess& PassAccessData = PassData.Accesses[i];
@@ -1234,6 +1253,139 @@ xbool FrameGraphBuilder::PassDeclaresAccess( RenderPassId         PassId,
 //  RESOURCE ACCESS
 //=========================================================================
 
+s32 FrameGraphBuilder::Pass::FindResourceUseSlot( u32 ResourceIndex ) const
+{
+    u32 Hash = ResourceIndex;
+    Hash ^= Hash >> 16;
+    Hash *= 0x7feb352du;
+    Hash ^= Hash >> 15;
+
+    const u32 Mask = static_cast<u32>( ResourceUses.GetCount() ) - 1u;
+    u32       Slot = Hash & Mask;
+
+    while( ResourceUses[Slot].Resource != 0xffffffffu && ResourceUses[Slot].Resource != ResourceIndex )
+    {
+        Slot = ( Slot + 1u ) & Mask;
+    }
+
+    return static_cast<s32>( Slot );
+}
+
+//=========================================================================
+
+const FrameGraphBuilder::Pass::ResourceUse* FrameGraphBuilder::Pass::FindResourceUse( u32 ResourceIndex ) const
+{
+    if( !ResourceUses.GetCount() )
+    {
+        return NULL;
+    }
+
+    const ResourceUse& Use = ResourceUses[FindResourceUseSlot( ResourceIndex )];
+    return Use.Resource == ResourceIndex ? &Use : NULL;
+}
+
+//=========================================================================
+
+FrameGraphBuilder::Pass::ResourceUse* FrameGraphBuilder::Pass::GetResourceUse( u32 ResourceIndex )
+{
+    const u64 Required = static_cast<u64>( Reads.GetCount() ) + Writes.GetCount() + 1u;
+
+    // Keep the optional lookup within the signed xarray capacity.
+    if( Required > 0x20000000u )
+    {
+        ResourceUses.SetCount( 0 );
+        return NULL;
+    }
+
+    u32 Capacity = MAX( static_cast<u32>( ResourceUses.GetCount() ), 64u );
+
+    while( Required > Capacity / 2u )
+    {
+        Capacity *= 2u;
+    }
+
+    if( Capacity != static_cast<u32>( ResourceUses.GetCount() ) )
+    {
+        // Rebuild from the ordered declarations; do not copy the old hash table on growth.
+        ResourceUses.SetCount( 0 );
+        ResourceUses.SetCount( static_cast<s32>( Capacity ) );
+
+        for( s32 i = 0; i < ResourceUses.GetCount(); ++i )
+        {
+            ResourceUses[i] = ResourceUse();
+        }
+
+        for( s32 i = 0; i < Reads.GetCount(); ++i )
+        {
+            ResourceUse& Use = ResourceUses[FindResourceUseSlot( Reads[i] )];
+            Use.Resource = Reads[i];
+            Use.Read     = TRUE;
+        }
+
+        for( s32 i = 0; i < Writes.GetCount(); ++i )
+        {
+            ResourceUse& Use = ResourceUses[FindResourceUseSlot( Writes[i] )];
+            Use.Resource = Writes[i];
+            Use.Write    = TRUE;
+        }
+
+        for( s32 i = 0; i < Accesses.GetCount(); ++i )
+        {
+            ResourceUse& Use = ResourceUses[FindResourceUseSlot( Accesses[i].Resource )];
+            Use.Resource    = Accesses[i].Resource;
+            Use.AccessIndex = i;
+        }
+    }
+
+    ResourceUse& Use = ResourceUses[FindResourceUseSlot( ResourceIndex )];
+    Use.Resource = ResourceIndex;
+    return &Use;
+}
+
+//=========================================================================
+
+FrameGraphBuilder::Pass::ResourceUse* FrameGraphBuilder::Pass::AddIndexedAccess( u32 ResourceIndex,
+                                                                             u32 Access,
+                                                                             xbool Read )
+{
+    ResourceUse* pUse = GetResourceUse( ResourceIndex );
+    if( !pUse )
+    {
+        return NULL;
+    }
+
+    if( Read )
+    {
+        if( !pUse->Read )
+        {
+            Reads.Append() = ResourceIndex;
+            pUse->Read = TRUE;
+        }
+    }
+    else if( !pUse->Write )
+    {
+        Writes.Append() = ResourceIndex;
+        pUse->Write = TRUE;
+    }
+
+    if( Access )
+    {
+        if( pUse->AccessIndex < 0 )
+        {
+            pUse->AccessIndex = Accesses.GetCount();
+            Accesses.Append() = PassAccess( ResourceIndex, Access );
+        }
+        else
+        {
+            Accesses[pUse->AccessIndex].Flags |= Access;
+        }
+    }
+
+    return pUse;
+}
+
+//=========================================================================
+
 void FrameGraphBuilder::AddReadAccess( RenderPassId PassId, RenderResourceHandle ResourceHandle, u32 Access )
 {
     if( ( PassId >= static_cast<u32>( m_Passes.GetCount() ) ) || !IsHandleValid( ResourceHandle ) || !Access )
@@ -1249,6 +1401,19 @@ void FrameGraphBuilder::AddReadAccess( RenderPassId PassId, RenderResourceHandle
     {
         PassData.Accesses[ResourceData.LastReadAccessIndex].Flags |= Access;
         return;
+    }
+
+    // Avoid lookup construction and its function call for tiny passes.
+    if( PassData.ResourceUses.GetCount() ||
+        PassData.Reads.GetCount() > Pass::RESOURCE_USE_LOOKUP_THRESHOLD ||
+        PassData.Writes.GetCount() > Pass::RESOURCE_USE_LOOKUP_THRESHOLD )
+    {
+        if( const Pass::ResourceUse* pUse = PassData.AddIndexedAccess( ResourceHandle.Index, Access, TRUE ) )
+        {
+            ResourceData.LastReadPass        = PassId;
+            ResourceData.LastReadAccessIndex = pUse->AccessIndex;
+            return;
+        }
     }
 
     if( !PassDeclaresRead( PassId, ResourceHandle ) )
@@ -1283,6 +1448,14 @@ void FrameGraphBuilder::AddWriteAccess( RenderPassId PassId, RenderResourceHandl
     }
 
     Pass& PassData = *m_Passes[PassId];
+
+    if( ( PassData.ResourceUses.GetCount() ||
+          PassData.Reads.GetCount() > Pass::RESOURCE_USE_LOOKUP_THRESHOLD ||
+          PassData.Writes.GetCount() > Pass::RESOURCE_USE_LOOKUP_THRESHOLD ) &&
+        PassData.AddIndexedAccess( ResourceHandle.Index, Access, FALSE ) )
+    {
+        return;
+    }
 
     if( !PassDeclaresWrite( PassId, ResourceHandle ) )
     {

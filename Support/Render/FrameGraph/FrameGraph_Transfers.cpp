@@ -56,15 +56,80 @@ struct FrameGraphBuilder::TransferData
     rbuffer_upload_desc       BufferUpload;
     vram_texture_upload_desc  TextureUpload;
 
-    // Upload descriptors point into this allocation, whose address survives
-    // the ownership move into the graph's inline payload storage.
     u8*                       pBytes = NULL;
     xbool                     GenerateMips = FALSE;
     xbool*                    pPending = NULL;
 };
 
+//-------------------------------------------------------------------------
+
+struct FrameGraphBuilder::TransferBatchData
+{
+    enum
+    {
+        MAX_ITEMS = 64
+    };
+
+    struct Entry
+    {
+        RenderResourceHandle      Resource;
+        rbuffer_upload_batch_item Item;
+    };
+
+    TransferBatchData( void ) = default;
+
+    TransferBatchData( TransferBatchData&& Data ) noexcept
+        : pEntries( Data.pEntries ),
+          Count( Data.Count )
+    {
+        Data.pEntries = NULL;
+        Data.Count    = 0;
+    }
+
+    ~TransferBatchData( void )
+    {
+        if( pEntries )
+        {
+            for( u32 i = 0; i < Count; ++i )
+            {
+                pEntries[i].~Entry();
+            }
+            x_free( pEntries );
+        }
+    }
+
+    TransferBatchData( const TransferBatchData& Data )             = delete;
+    TransferBatchData& operator=( const TransferBatchData& Data ) = delete;
+    TransferBatchData& operator=( TransferBatchData&& Data )      = delete;
+
+    Entry* pEntries = NULL;
+    u32    Count    = 0;
+};
+
 //=========================================================================
 //  IMPLEMENTATION
+//=========================================================================
+
+xbool FrameGraphBuilder::ExecuteTransferBatch( RenderPassContext& Context, const TransferBatchData& Data )
+{
+    rbuffer_upload_batch_item Items[TransferBatchData::MAX_ITEMS];
+    for( u32 i = 0; i < Data.Count; ++i )
+    {
+        const TransferBatchData::Entry& Entry = Data.pEntries[i];
+        const rbuffer* pBuffer = Context.GetFrame().pGraph->GetBuffer( Entry.Resource );
+        if( !pBuffer || !Context.GetFrame().pGraph->GetShaderResource( Entry.Resource ) ||
+            Entry.Item.pBuffer->pBackend != pBuffer->pBackend ||
+            Entry.Item.pBuffer->Desc.Size != pBuffer->Desc.Size ||
+            Entry.Item.pBuffer->Desc.Stride != pBuffer->Desc.Stride ||
+            Entry.Item.pBuffer->Desc.UsageFlags != pBuffer->Desc.UsageFlags )
+        {
+            return FALSE;
+        }
+        Items[i] = Entry.Item;
+    }
+    return rbuffer_UploadBatch( Items, Data.Count );
+}
+
 //=========================================================================
 
 xbool FrameGraphBuilder::ExecuteTransfer( RenderPassContext& Context, const TransferData& Data )
@@ -158,6 +223,89 @@ xbool FrameGraphBuilder::QueueUploadBatch( const rbuffer_upload_batch_item* pIte
         Fail( "buffer upload batch has no items" );
         return FALSE;
     }
+    xbool Batch = Count >= 2 && Count <= TransferBatchData::MAX_ITEMS;
+    u32 TotalSize = 0;
+    if( Batch )
+    {
+        TotalSize = static_cast<u32>( sizeof( TransferBatchData::Entry ) ) * Count;
+        for( u32 i = 0; i < Count && Batch; ++i )
+        {
+            const rbuffer* pBuffer = pItems[i].pBuffer;
+            const rbuffer_upload_desc& Upload = pItems[i].Upload;
+            if( !pBuffer || !*pBuffer || !Upload.pData || !Upload.Size ||
+                Upload.Size > 0x7fffffffu || Upload.Offset > pBuffer->Desc.Size ||
+                Upload.Size > pBuffer->Desc.Size - Upload.Offset ||
+                Upload.Size > 0x7fffffffu - TotalSize )
+            {
+                Batch = FALSE;
+                break;
+            }
+            TotalSize += Upload.Size;
+            for( u32 j = 0; j < i; ++j )
+            {
+                if( pItems[j].pBuffer->pBackend == pBuffer->pBackend )
+                {
+                    Batch = FALSE;
+                    break;
+                }
+            }
+        }
+    }
+
+    if( Batch )
+    {
+        if( !CanDeclare( "QueueUpload" ) )
+        {
+            Fail( "invalid buffer upload" );
+            return FALSE;
+        }
+
+        TransferBatchData Data;
+        Data.pEntries = static_cast<TransferBatchData::Entry*>( x_malloc( TotalSize ) );
+        if( !Data.pEntries )
+        {
+            Fail( "failed to allocate buffer upload staging storage" );
+            return FALSE;
+        }
+        u8* pBytes = reinterpret_cast<u8*>( Data.pEntries + Count );
+        for( u32 i = 0; i < Count; ++i )
+        {
+            TransferBatchData::Entry& Entry = *new ( Data.pEntries + i ) TransferBatchData::Entry;
+            ++Data.Count;
+            Entry.Item = pItems[i];
+            Entry.Resource = ImportExternal( *Entry.Item.pBuffer,
+                Entry.Item.pBuffer->Desc.pDebugName ? Entry.Item.pBuffer->Desc.pDebugName : "ExternalBuffer" );
+            if( !Entry.Resource.IsValid() )
+            {
+                return FALSE;
+            }
+            x_memcpy( pBytes, Entry.Item.Upload.pData, Entry.Item.Upload.Size );
+            Entry.Item.Upload.pData = pBytes;
+            pBytes += Entry.Item.Upload.Size;
+        }
+
+        const TransferBatchData::Entry* pEntries = Data.pEntries;
+        RenderPassDesc Desc;
+        Desc.pDebugName = "UploadBufferBatch";
+        Desc.Type       = RENDER_PASS_TRANSFER;
+        const RenderPassId Pass = AddPass( Desc, ExecuteTransferBatch, static_cast<TransferBatchData&&>( Data ) );
+        if( Pass == INVALID_RENDER_PASS )
+        {
+            return FALSE;
+        }
+        for( u32 i = 0; i < Count; ++i )
+        {
+            const TransferBatchData::Entry& Entry = pEntries[i];
+            AddWriteAccess( Pass, Entry.Resource, RENDER_RESOURCE_ACCESS_COPY_DEST );
+            if( !Entry.Item.Upload.bCycle &&
+                ( Entry.Item.Upload.Offset || Entry.Item.Upload.Size != Entry.Item.pBuffer->Desc.Size ) )
+            {
+                AddReadAccess( Pass, Entry.Resource, RENDER_RESOURCE_ACCESS_PRESERVE );
+            }
+        }
+        return TRUE;
+    }
+
     for( u32 i = 0; i < Count; ++i )
     {
         if( !pItems[i].pBuffer || !QueueUpload( *pItems[i].pBuffer, pItems[i].Upload ) )
