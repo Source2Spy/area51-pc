@@ -790,6 +790,9 @@ void physics_mgr::DetectInstActorCollisions( physics_inst* pInst )
             // Setup global collision actor
             g_pCollisionActor = pActor;
 
+            // Collision detection does not move the actor, so reuse its capsule for all bodies.
+            xbool bCapsulePrepared = FALSE;
+
             // Loop through all rigid bodies in this instance and check for colliding with actor
             for( s32 i = 0; i < pInst->GetNRigidBodies(); i++ )
             {   
@@ -802,26 +805,31 @@ void physics_mgr::DetectInstActorCollisions( physics_inst* pInst )
                 if( !pColl )
                     continue;
 
-                const f32 CapsuleHeight = pActor->GetCollisionHeight();
-                const f32 CapsuleRadius = x_min( pActor->GetCollisionRadius(), CapsuleHeight * 0.5f );
-                if( ( CapsuleHeight <= 0.0f ) || ( CapsuleRadius <= 0.0f ) )
+                if( !bCapsulePrepared )
                 {
-                    continue;
+                    const f32 CapsuleHeight = pActor->GetCollisionHeight();
+                    const f32 CapsuleRadius = x_min( pActor->GetCollisionRadius(), CapsuleHeight * 0.5f );
+                    if( ( CapsuleHeight <= 0.0f ) || ( CapsuleRadius <= 0.0f ) )
+                    {
+                        continue;
+                    }
+
+                    const vector3 CapsuleBase  = pActor->GetPosition();
+                    const vector3 CapsuleStart = CapsuleBase + vector3( 0.0f, CapsuleRadius, 0.0f );
+                    const vector3 CapsuleEnd   = CapsuleBase + vector3( 0.0f, CapsuleHeight - CapsuleRadius, 0.0f );
+                    g_ActorBody.SetPosition( (CapsuleStart + CapsuleEnd) * 0.5f );
+
+                    // Setup capsule collision shape (just setup start and end spheres)
+                    collision_shape::sphere& Start = g_ActorColl.GetSphere( 0 );
+                    collision_shape::sphere& End   = g_ActorColl.GetSphere( 1 );
+                    g_ActorColl.SetRadius( CapsuleRadius );
+                    Start.m_PrevPos     = CapsuleStart;
+                    Start.m_CurrPos     = CapsuleStart;
+                    End.m_PrevPos       = CapsuleEnd;
+                    End.m_CurrPos       = CapsuleEnd;
+
+                    bCapsulePrepared   = TRUE;
                 }
-
-                const vector3 CapsuleBase  = pActor->GetPosition();
-                const vector3 CapsuleStart = CapsuleBase + vector3( 0.0f, CapsuleRadius, 0.0f );
-                const vector3 CapsuleEnd   = CapsuleBase + vector3( 0.0f, CapsuleHeight - CapsuleRadius, 0.0f );
-                g_ActorBody.SetPosition( (CapsuleStart + CapsuleEnd) * 0.5f );
-
-                // Setup capsule collision shape (just setup start and end spheres)
-                collision_shape::sphere& Start = g_ActorColl.GetSphere( 0 );
-                collision_shape::sphere& End   = g_ActorColl.GetSphere( 1 );
-                g_ActorColl.SetRadius( CapsuleRadius );
-                Start.m_PrevPos     = CapsuleStart;
-                Start.m_CurrPos     = CapsuleStart;
-                End.m_PrevPos       = CapsuleEnd;
-                End.m_CurrPos       = CapsuleEnd;
 
                 // Check for collision
                 if( g_Collider.Check( pColl, &g_ActorColl ) )
