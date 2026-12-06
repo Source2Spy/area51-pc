@@ -435,8 +435,6 @@ xbool RenderPassContext::Copy( RenderResourceHandle Destination, RenderResourceH
 //=========================================================================
 //  FRAME GRAPH BUILDER
 //=========================================================================
-//  GRAPH LIFETIME
-//=========================================================================
 
 FrameGraphBuilder::FrameGraphBuilder( FrameResourcePool& Resources )
     : m_Resources( Resources ),

@@ -13,7 +13,7 @@
 #include "common/material_flags.hlsl"
 #include "common/shader_bindings.hlsl"
 #define A51_FOG_PALETTE_SDL_BINDING 5
-#define A51_DECAL_LIT (A51_DECAL_BLEND == 0 || A51_DECAL_BLEND == 2)
+#define A51_DECAL_LIT (A51_DECAL_BLEND == 0)
 #define A51_RECIPE_PROJECTION A51_DECAL_LIT
 #define A51_RECIPE_FLAGS 0
 #ifndef A51_DECAL_BLEND
@@ -75,6 +75,7 @@ struct VS_INPUT
     float2 UV            : TEXCOORD2;
     float3 Normal        : TEXCOORD3;
     uint   LightingIndex : TEXCOORD4;
+    float4 BakedLighting : TEXCOORD5;
 };
 
 //------------------------------------------------------------------------------
@@ -196,7 +197,7 @@ uint GeomGetLightShadowIndex( GEOM_PIXEL_INPUT Input, uint LightIndex )
 
 float4 GeomGetLightAmbCol( GEOM_PIXEL_INPUT Input )
 {
-    return GeomAmbient[GeomGetLightingIndex( Input )].LightAmbCol;
+    return float4( Input.BakedLighting, 1.0f );
 }
 
 #define GEOM_HAS_VERTEX_COLOR 0
@@ -219,6 +220,9 @@ GEOM_PIXEL_INPUT VSMain( VS_INPUT Input )
     Output.Position = mul( WorldToClip, float4( Input.Position, 1.0f ) );
     Output.Color = Input.Color.bgra;
     Output.UV = Input.UV;
+    #if A51_DECAL_BLEND == 0 || A51_DECAL_BLEND == 2
+    Output.BakedLighting = Input.BakedLighting.bgr;
+    #endif
     #if A51_DECAL_LIT
     Output.LightingIndex = Input.LightingIndex;
     Output.WorldPos = Input.Position;
@@ -242,13 +246,19 @@ float4 PSMain( GEOM_PIXEL_INPUT Input ) : SV_Target0
     static const uint DECAL_BLEND_SUBTRACTIVE = 2u;
     static const uint DECAL_BLEND_INTENSITY = 3u;
     static const uint DECAL_DRAW_FLAG_GLOW = 1u;
-    static const uint DECAL_DRAW_FLAG_ENV_MAPPED = 2u;
 
     float4 TextureSample = txDecal.Sample( samDecal, Input.UV );
     float4 Surface = TextureSample * Input.Color;
 
     const bool IsIntensity = A51_DECAL_BLEND == DECAL_BLEND_INTENSITY;
     const bool IsAdditive = A51_DECAL_BLEND == DECAL_BLEND_ADDITIVE;
+
+    #if A51_DECAL_ENV
+    float3 CubeDirection = normalize( Input.ViewVector );
+    float3 Environment = txEnvironmentCube.Sample( samEnvironmentCube, CubeDirection ).rgb;
+    float EnvBlend = saturate( TextureSample.a * EnvParams.w );
+    Surface.rgb = lerp( Surface.rgb, Environment, EnvBlend );
+    #endif
 
     #if A51_DECAL_LIT
     GeomWorldGradients Gradients;
@@ -288,22 +298,8 @@ float4 PSMain( GEOM_PIXEL_INPUT Input ) : SV_Target0
     }
 
     #endif
-    #if A51_DECAL_ENV
-    if( ( A51_DECAL_ENV ? DECAL_DRAW_FLAG_ENV_MAPPED : 0u ) != 0u )
-    {
-        float3 CubeDirection = normalize( Input.ViewVector );
-        float3 Environment = txEnvironmentCube.Sample( samEnvironmentCube, CubeDirection ).rgb;
-        float EnvBlend = saturate( TextureSample.a * EnvParams.w );
-        if( IsAdditive )
-        {
-            Surface.rgb += Environment * EnvBlend;
-        }
-        else
-        {
-            Surface.rgb = lerp( Surface.rgb, Environment, EnvBlend );
-        }
-    }
-
+    #if A51_DECAL_BLEND == 2
+    Surface.rgb *= Input.BakedLighting;
     #endif
     if( IsIntensity )
     {

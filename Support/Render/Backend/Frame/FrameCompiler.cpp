@@ -1418,7 +1418,7 @@ void FrameCompiler::ConfigureDrawResources( const material*  pMaterial,
     {
         SetEnvironmentCubemap( pCubeMap );
     }
-    else
+    else if( pMaterial->GetDesc().Environment != EnvironmentSource::None )
     {
         SetBitmap( pMaterial->m_EnvironmentMap.GetPointer(), TEXTURE_SLOT_ENVIRONMENT );
     }
@@ -1719,6 +1719,49 @@ xbool FrameCompiler::BuildPackets( const xarray<geom_draw_item>&    Draws,
             {
                 return FALSE;
             }
+        }
+
+        if( Packet.pMaterial &&
+            ( Packet.pMaterial->GetBlendMode() == MATERIAL_BLEND_ADDITIVE ||
+              Packet.pMaterial->GetBlendMode() == MATERIAL_BLEND_SUBTRACTIVE ) )
+        {
+            Packet.LightingMode = LocalLightingMode::Ambient;
+            Packet.Projection   = FALSE;
+            Packet.Shadows      = FALSE;
+
+            const xbool ForcedGlow = ( Packet.RenderFlags & render::GLOWING ) ||
+                                     ( Packet.InstFeatures & render::GEOM_INST_FORCED_GLOW );
+            if( Packet.Kind == GEOM_PACKET_DYNAMIC )
+            {
+                if( !ForcedGlow )
+                {
+                    m_lDynamicFrameLighting[DynamicIndex] = RenderLightingHandle();
+                }
+                ++DynamicIndex;
+            }
+            else
+            {
+                for( u32 Instance = 0; Instance < Packet.InstanceCount; ++Instance )
+                {
+                    const u32 Index = Packet.FirstInstance + Instance;
+                    if( Packet.Kind == GEOM_PACKET_SKIN )
+                    {
+                        if( !ForcedGlow && !( m_lSkinFrameInstances[Index].ShaderFlags & GEOM_INST_FLAG_GLOWING ) )
+                        {
+                            m_lSkinFrameLighting[Index] = RenderLightingHandle();
+                        }
+                    }
+                    else
+                    {
+                        if( !ForcedGlow && !( m_lRigidFrameInstances[Index].ShaderFlags & GEOM_INST_FLAG_GLOWING ) )
+                        {
+                            m_lRigidFrameLighting[Index] = RenderLightingHandle();
+                        }
+                    }
+                }
+            }
+
+            continue;
         }
 
         const RenderLightingHandle Handle = Packet.Kind == GEOM_PACKET_DYNAMIC ? m_lDynamicFrameLighting[DynamicIndex++]

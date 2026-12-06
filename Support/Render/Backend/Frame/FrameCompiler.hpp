@@ -268,7 +268,8 @@ public:
     rstate_sampler_preset  GetFaceShadowSampler( void ) const;
     s32                    GetPacketCount( void ) const;
     void                   DeclarePacketResources( FrameGraphBuilder& Graph, RenderPassId Pass, s32 PacketIndex ) const;
-    void                   DeclarePassResources( FrameGraphBuilder& Graph, RenderPassId Pass ) const;
+    void                   DeclarePassResources( FrameGraphBuilder& Graph, RenderPassId Pass,
+                                                 xbool UsesForwardCommands = FALSE ) const;
     s32                    GetRigidInstanceCount( void ) const;
     s32                    GetSkinInstanceCount( void ) const;
     s32                    GetLitInstanceCount( void ) const;

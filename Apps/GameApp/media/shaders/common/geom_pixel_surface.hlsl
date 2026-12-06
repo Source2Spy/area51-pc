@@ -148,7 +148,11 @@ float4 GeomComputeGlow( GEOM_PIXEL_INPUT Input,
                         float4 DiffuseSample )
 {
     float4 Glow = float4( 0.0f, 0.0f, 0.0f, 0.0f );
+#if A51_RECIPE_UNLIT && !A51_RECIPE_FORCED_GLOW
+    const float4 Ambient = 1.0f;
+#else
     const float4 Ambient = GeomGetLightAmbCol( Input );
+#endif
 
     // Forward SceneColor alpha is the Xbox glow mask.  Ordinary surface
     // coverage/alpha must not turn every opaque pixel into bloom.

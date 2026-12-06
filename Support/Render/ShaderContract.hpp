@@ -156,6 +156,7 @@ struct MaterialDesc
     xbool                  ReceivesProjection      = FALSE;
     xbool                  ReceivesShadow          = FALSE;
     xbool                  Valid                   = FALSE;
+    ShaderBlend            Blend                   = ShaderBlend::Opaque;
 };
 
 //-------------------------------------------------------------------------
@@ -328,13 +329,13 @@ MaterialDesc ResolveMaterialDescription( material_type Type, u32 Flags )
         return Desc;
     }
 
-    const xbool Environment = Type == Material_Diff_PerPixelEnv || Type == Material_Alpha_PerPolyEnv ||
-                              Type == Material_Distortion_PerPolyEnv;
     const xbool Distortion = Type == Material_Distortion || Type == Material_Distortion_PerPolyEnv;
     const xbool Alpha      = Type == Material_Alpha || Type == Material_Alpha_PerPolyEnv ||
                         Type == Material_Alpha_PerPixelIllum || Type == Material_Alpha_PerPolyIllum || Distortion;
     const xbool Additive    = ( Flags & MATERIAL_FLAG_IS_ADDITIVE ) != 0;
     const xbool Subtractive = ( Flags & MATERIAL_FLAG_IS_SUBTRACTIVE ) != 0;
+    const xbool Environment = Type == Material_Diff_PerPixelEnv || Type == Material_Distortion_PerPolyEnv ||
+                              ( Type == Material_Alpha_PerPolyEnv && !Additive && !Subtractive );
 
     if( Additive && Subtractive )
     {
@@ -392,9 +393,17 @@ MaterialDesc ResolveMaterialDescription( material_type Type, u32 Flags )
     Desc.AlphaBlend              = Alpha;
     Desc.TwoSidedShading         = ( Flags & MATERIAL_FLAG_DOUBLE_SIDED ) != 0;
     Desc.IlluminationUsesDiffuse = ( Flags & MATERIAL_FLAG_ILLUM_USES_DIFFUSE ) != 0;
-    Desc.AdditiveEnvironment     = Additive;
-    Desc.ReceivesProjection      = !Alpha || ( ForceZFill && !Subtractive );
-    Desc.ReceivesShadow          = ( !Alpha || ForceZFill ) && !PunchThru;
+    Desc.AdditiveEnvironment     = Environment && Additive;
+
+    if( Alpha && !Distortion )
+    {
+        Desc.Blend = Additive ? ShaderBlend::Additive
+                     : Subtractive ? ShaderBlend::Subtractive : ShaderBlend::Opaque;
+    }
+
+    const xbool Unlit       = Desc.Blend == ShaderBlend::Additive || Desc.Blend == ShaderBlend::Subtractive;
+    Desc.ReceivesProjection = !Unlit && ( !Alpha || ( ForceZFill && !Subtractive ) );
+    Desc.ReceivesShadow     = !Unlit && ( !Alpha || ForceZFill ) && !PunchThru;
     Desc.Valid                   = TRUE;
 
     return Desc;
@@ -414,6 +423,7 @@ ShaderProgramKey AssembleShaderProgram( const MaterialDesc&       Material,
     Key.Family  = Family;
     Key.Vertex  = Vertex;
     Key.Outputs = Pass.Outputs;
+    Key.Blend   = Material.Blend;
 
     Key.Surface             = Material.Surface;
     Key.Environment         = Material.Environment;
@@ -426,8 +436,9 @@ ShaderProgramKey AssembleShaderProgram( const MaterialDesc&       Material,
     Key.AlphaTest      = Material.AlphaTest;
     Key.DamageCoverage = Draw.DamageCoverage;
     Key.CoverageAlpha  = Material.AlphaBlend || Draw.Fade;
-    Key.Lighting       = Draw.Lighting;
-    Key.Cookies        = Draw.Cookies;
+    const xbool Unlit  = Material.Blend == ShaderBlend::Additive || Material.Blend == ShaderBlend::Subtractive;
+    Key.Lighting       = Unlit ? LightingFunctions::Ambient : Draw.Lighting;
+    Key.Cookies        = !Unlit && Draw.Cookies;
 
     Key.Projection = Material.ReceivesProjection && Draw.Projection;
     Key.Shadows    = Material.ReceivesShadow && Draw.Shadows;

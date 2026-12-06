@@ -158,7 +158,9 @@ GeomPixelResult ShadeGeometryPixel( GEOM_PIXEL_INPUT Input, bool IsFrontFace )
         const GeomLightingResult Lighting =
             GeomComputeLighting( Input, MaterialFlags, Diffuse.Sample.a, GeometricNormal, Gradients );
         FinalColor = float4( Diffuse.Color.rgb * Lighting.Diffuse + Lighting.Specular, Diffuse.Color.a );
-#else
+#elif A51_RECIPE_UNLIT && GEOM_HAS_VERTEX_COLOR
+        FinalColor.rgb *= Input.Color.rgb;
+#elif !A51_RECIPE_UNLIT
         A51Color3 Ambient = (A51Color3)GeomGetLightAmbCol( Input ).rgb;
 #if GEOM_HAS_VERTEX_COLOR
         Ambient = (A51Color3)( Ambient + Input.Color.rgb );
@@ -180,7 +182,9 @@ GeomPixelResult ShadeGeometryPixel( GEOM_PIXEL_INPUT Input, bool IsFrontFace )
         }
 
 #endif
+#if !A51_RECIPE_UNLIT
         FinalColor.rgb = GeomApplyFilterLight( FinalColor.rgb, MaterialFlags );
+#endif
         FinalColor.rgb = saturate( FinalColor.rgb );
     }
 

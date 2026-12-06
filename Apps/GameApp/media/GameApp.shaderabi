@@ -103,11 +103,12 @@ interfaces:
         float4 Position SV_POSITION smooth always
         float4 Color COLOR0 smooth always
         float2 UV TEXCOORD0 smooth always
-        float3 WorldPos TEXCOORD1 smooth "A51_DECAL_BLEND == 0 || A51_DECAL_BLEND == 2"
-        float3 Normal TEXCOORD2 smooth "A51_DECAL_BLEND == 0 || A51_DECAL_BLEND == 2"
+        float3 WorldPos TEXCOORD1 smooth "A51_DECAL_BLEND == 0"
+        float3 Normal TEXCOORD2 smooth "A51_DECAL_BLEND == 0"
         float3 ViewVector TEXCOORD3 smooth A51_DECAL_ENV
         float ViewDepth TEXCOORD4 smooth A51_DECAL_FOG
-        uint LightingIndex TEXCOORD5 flat "A51_DECAL_BLEND == 0 || A51_DECAL_BLEND == 2"
+        uint LightingIndex TEXCOORD5 flat "A51_DECAL_BLEND == 0"
+        float3 BakedLighting TEXCOORD6 smooth "A51_DECAL_BLEND == 0 || A51_DECAL_BLEND == 2"
     }
 
 buffers:

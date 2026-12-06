@@ -452,7 +452,7 @@ protected:
     //==========================================================================
     xbool       BuildSpan            ( decal_span& Span, s32 SourceStart, s32 SourceCount,
                                        s32 DecalStart, s32 DecalCount, u32 Zone,
-                                       const position_data* pPos ) const;
+                                       const position_data* pPos, xbool SampleBakedLighting ) const;
     void        BuildDynamicSpans    ( registration_info& RegInfo, s32 DecalStart, s32 nVerts );
     void        BuildStaticSpans     ( void );
     xcolor      SampleSpanAmbient    ( const decal_span& Span ) const;

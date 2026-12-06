@@ -465,11 +465,12 @@ DecalEncoder::DecalProgram* DecalEncoder::GetProgram( const PipelineDesc& Desc, 
         return NULL;
     }
 
-    const u32   Environment        = ( Desc.ShaderFlags & DECAL_DRAW_FLAG_ENV_MAPPED ) != 0;
+    const xbool HasEnvironment     = ( Desc.ShaderFlags & DECAL_DRAW_FLAG_ENV_MAPPED ) != 0;
     const u32   Glow               = ( Desc.ShaderFlags & DECAL_DRAW_FLAG_GLOW ) != 0;
     const u32   Fog                = Desc.Pass.SceneFogMode != RENDER_FOG_NONE || Desc.Pass.BloomFogMode != RENDER_FOG_NONE;
     const xbool Shadows            = Desc.Pass.EnableShadows && m_pContext->pShadowAtlas->GetShadowMode() != ShadowMode::Disabled;
-    const ShaderProgramKey Key     = ResolveDecalProgram( ( ShaderBlend )( Desc.SourceBlend + 1 ), Environment, Glow, Fog, Shadows, Desc.LightingMode );
+    const ShaderProgramKey Key     = ResolveDecalProgram( ( ShaderBlend )( Desc.SourceBlend + 1 ), HasEnvironment, Glow, Fog, Shadows, Desc.LightingMode );
+    const u32              Environment = Key.Environment != EnvironmentSource::None;
     const u32              Mode    = Key.Lighting == LightingFunctions::Ambient ? 0 : Key.Cookies ? 2 : 1;
     DecalProgram&          Program = m_Programs[Desc.SourceBlend][Environment][Glow][Fog][!!Key.Shadows][Mode];
 
@@ -493,7 +494,8 @@ DecalEncoder::DecalProgram* DecalEncoder::GetProgram( const PipelineDesc& Desc, 
         return NULL;
     }
 
-    const u32 Lit    = Desc.SourceBlend == DECAL_BLEND_ALPHA || Desc.SourceBlend == DECAL_BLEND_SUBTRACTIVE;
+    const u32 Lit    = Desc.SourceBlend == DECAL_BLEND_ALPHA ? 1
+                       : Desc.SourceBlend == DECAL_BLEND_SUBTRACTIVE ? 2 : 0;
     shader&   Vertex = m_Vertices[Lit][Environment][Fog];
 
     if( !Vertex && !( IsPrewarm ? shader_RequestComboStage( Vertex, pRecipe->PackageFile, SHADER_COMBO_KEYED,
@@ -674,7 +676,7 @@ xbool DecalEncoder::BuildPipelineState( PipelineDesc&     Pipeline,
     Pipeline.LightingMode = Lighting;
     Pipeline.Depth        = ( PassData.DepthFormat == RTARGET_FORMAT_COUNT ) ? RSTATE_DEPTH_PRESET_DISABLED_NO_WRITE
                                                                              : RSTATE_DEPTH_PRESET_NO_WRITE;
-    Pipeline.Raster       = RSTATE_RASTER_PRESET_DEPTH_BIASED;
+    Pipeline.Raster       = RSTATE_RASTER_PRESET_DEPTH_BIASED_CULL;
     Pipeline.pDebugName   = "ForwardDecalPipeline";
 
     if( !BlendPresetFromMode( Blend, Pipeline.Blend ) )
@@ -847,8 +849,14 @@ xbool DecalEncoder::Submit( const render::decal_draw_desc& Desc,
     }
 
     const shader_resource* pEnvironmentCube = NULL;
+    u32 Flags = Desc.Flags;
 
-    if( ( Desc.Flags & render::DECAL_DRAW_FLAG_ENV_MAPPED ) && pCubeMap )
+    if( Desc.Blend == render::DECAL_BLEND_ADDITIVE || Desc.Blend == render::DECAL_BLEND_SUBTRACTIVE )
+    {
+        Flags &= ~render::DECAL_DRAW_FLAG_ENV_MAPPED;
+    }
+
+    if( ( Flags & render::DECAL_DRAW_FLAG_ENV_MAPPED ) && pCubeMap )
     {
         pEnvironmentCube = pCubeMap->GetShaderResource();
 
@@ -886,7 +894,7 @@ xbool DecalEncoder::Submit( const render::decal_draw_desc& Desc,
     Draw.pTexture                    = pTexture;
     Draw.pEnvironmentCube            = pEnvironmentCube;
     Draw.Blend                       = Desc.Blend;
-    Draw.Flags                       = Desc.Flags;
+    Draw.Flags                       = Flags;
     Draw.StartIndex                  = m_QueuedIndices.GetCount();
     Draw.BaseVertex                  = m_QueuedVertices.GetCount();
     Draw.IndexCount                  = nIndices;
@@ -900,7 +908,7 @@ xbool DecalEncoder::Submit( const render::decal_draw_desc& Desc,
     Draw.Constants.EnvParams.Set( 0.0f, 0.0f, m_pContext->PhongShadingEnabled ? 1.0f : 0.0f, 1.0f );
     x_memset( &SourceLighting, 0, sizeof( SourceLighting ) );
 
-    if( ( Desc.Blend == DECAL_BLEND_ALPHA || Desc.Blend == DECAL_BLEND_SUBTRACTIVE ) &&
+    if( ( Desc.Blend == DECAL_BLEND_ALPHA ) &&
         !BuildSceneLighting( SourceLighting, Desc.Bounds, Desc.Ambient ) )
     {
         m_QueuedDraws.SetCount( DrawIndex );
@@ -927,6 +935,11 @@ xbool DecalEncoder::Submit( const render::decal_draw_desc& Desc,
         Vertex.UV            = pVertices[i].UV;
         Vertex.Normal        = Normal;
         Vertex.LightingIndex = 0;
+        xcolor const BakedLighting = Desc.Ambient;
+        Vertex.BakedLighting = ( static_cast<u32>( BakedLighting.A ) << 24 ) |
+                               ( static_cast<u32>( BakedLighting.R ) << 16 ) |
+                               ( static_cast<u32>( BakedLighting.G ) << 8 ) |
+                                 static_cast<u32>( BakedLighting.B );
     }
 
     x_memcpy( &m_QueuedIndices[FirstIndex], pIndices, nIndices * sizeof( u16 ) );
@@ -1153,9 +1166,10 @@ xbool DecalEncoder::UploadQueuedDraws( const FrameCompiler& Geometry, FrameGraph
     for( s32 i = 0; i < m_QueuedDraws.GetCount(); ++i )
     {
         QueuedDraw& Draw  = m_QueuedDraws[i];
-        Draw.LightingMode = ResolveLocalLighting( &m_QueuedLighting[i] );
+        Draw.LightingMode = Draw.Blend == DECAL_BLEND_ALPHA ? ResolveLocalLighting( &m_QueuedLighting[i] )
+                                                          : LocalLightingMode::Ambient;
 
-        if( Draw.Blend != DECAL_BLEND_ALPHA && Draw.Blend != DECAL_BLEND_SUBTRACTIVE )
+        if( Draw.Blend != DECAL_BLEND_ALPHA )
         {
             continue;
         }
@@ -1219,19 +1233,27 @@ xbool DecalEncoder::UploadQueuedDraws( const FrameCompiler& Geometry, FrameGraph
     PrimitiveData.nVertices = m_QueuedVertices.GetCount();
     PrimitiveData.nIndices  = m_QueuedIndices.GetCount();
 
-    const u32 LightingBytes = static_cast<u32>( sizeof( GeomLightingConstants ) * m_FrameLighting.GetCount() );
+    const xbool HasLighting = m_FrameLighting.GetCount() > 1;
+    const u32 LightingBytes = HasLighting
+                                  ? static_cast<u32>( sizeof( GeomLightingConstants ) * m_FrameLighting.GetCount() )
+                                  : 0;
+    const u32 ProjectionLightingBytes = HasLighting
+                                           ? m_ProjectionLighting.GetCount() * sizeof( GeomProjectionLightingConstants )
+                                           : 0;
+    const u32 AmbientBytes = HasLighting ? m_AmbientLighting.GetCount() * sizeof( GeomAmbientConstants ) : 0;
 
-    if( !BuildProjectionData() )
+    if( HasLighting && !BuildProjectionData() )
     {
         RENDER_THROW( "DecalEncoder", "failed to build projection data" );
         return FALSE;
     }
 
-    if( !Graph.QueueUpload( m_LightingBuffer, m_FrameLighting.GetPtr(), LightingBytes, 0, TRUE ) ||
-        !Graph.QueueUpload( m_ProjectionLightingBuffer, m_ProjectionLighting.GetPtr(),
-                         m_ProjectionLighting.GetCount() * sizeof( GeomProjectionLightingConstants ), 0, TRUE ) ||
-        !Graph.QueueUpload( m_AmbientBuffer, m_AmbientLighting.GetPtr(),
-                         m_AmbientLighting.GetCount() * sizeof( GeomAmbientConstants ), 0, TRUE ) )
+    if( HasLighting &&
+        ( !Graph.QueueUpload( m_LightingBuffer, m_FrameLighting.GetPtr(), LightingBytes, 0, TRUE ) ||
+         !Graph.QueueUpload( m_ProjectionLightingBuffer, m_ProjectionLighting.GetPtr(),
+                             ProjectionLightingBytes, 0, TRUE ) ||
+         !Graph.QueueUpload( m_AmbientBuffer, m_AmbientLighting.GetPtr(),
+                             AmbientBytes, 0, TRUE ) ) )
     {
         RENDER_THROW( "DecalEncoder", "failed to upload lighting buffer records=%d bytes=%u",
                       m_FrameLighting.GetCount(), LightingBytes );
@@ -1250,8 +1272,7 @@ xbool DecalEncoder::UploadQueuedDraws( const FrameCompiler& Geometry, FrameGraph
     static xprofile_counter DecalUploadBytes = x_GetProfiler().RegisterCounter( "DecalUploadBytes", "RenderCounter" );
     DecalDraws.Add( m_QueuedDraws.GetCount() );
     DecalSpans.Add( SpanCount );
-    DecalUploadBytes.Add( LightingBytes + m_ProjectionLighting.GetCount() * sizeof( GeomProjectionLightingConstants ) +
-                          m_AmbientLighting.GetCount() * sizeof( GeomAmbientConstants ) +
+    DecalUploadBytes.Add( LightingBytes + ProjectionLightingBytes + AmbientBytes +
                           static_cast<u32>( m_QueuedVertices.GetCount() * sizeof( GpuVertex ) ) +
                           static_cast<u32>( m_QueuedIndices.GetCount() * sizeof( u16 ) ) );
 
@@ -1310,7 +1331,8 @@ xbool DecalEncoder::BuildPipelineDesc( render_pipeline_desc& Out, const Pipeline
         shader_vertex_element( 1, 0, SHADER_VERTEX_FORMAT_UBYTE4N_BGRA, offsetof( GpuVertex, Color ) ),
         shader_vertex_element( 2, 0, SHADER_VERTEX_FORMAT_FLOAT2, offsetof( GpuVertex, UV ) ),
         shader_vertex_element( 3, 0, SHADER_VERTEX_FORMAT_FLOAT3, offsetof( GpuVertex, Normal ) ),
-        shader_vertex_element( 4, 0, SHADER_VERTEX_FORMAT_UINT1, offsetof( GpuVertex, LightingIndex ) )
+        shader_vertex_element( 4, 0, SHADER_VERTEX_FORMAT_UINT1, offsetof( GpuVertex, LightingIndex ) ),
+        shader_vertex_element( 5, 0, SHADER_VERTEX_FORMAT_UBYTE4N_BGRA, offsetof( GpuVertex, BakedLighting ) )
     };
 
     Out = render_pipeline_desc();
@@ -1577,9 +1599,12 @@ void DecalEncoder::DeclareQueuedResources( FrameGraphBuilder& Graph, RenderPassI
 {
     const QueuedDraw& Draw = m_QueuedDraws[DrawIndex];
     m_VertexBuffer.DeclareResources( Graph, Pass );
-    Graph.Read( Pass, m_LightingBuffer, RENDER_RESOURCE_ACCESS_STORAGE_READ );
-    Graph.Read( Pass, m_ProjectionLightingBuffer, RENDER_RESOURCE_ACCESS_STORAGE_READ );
-    Graph.Read( Pass, m_AmbientBuffer, RENDER_RESOURCE_ACCESS_STORAGE_READ );
+    if( Draw.Blend == DECAL_BLEND_ALPHA )
+    {
+        Graph.Read( Pass, m_LightingBuffer, RENDER_RESOURCE_ACCESS_STORAGE_READ );
+        Graph.Read( Pass, m_ProjectionLightingBuffer, RENDER_RESOURCE_ACCESS_STORAGE_READ );
+        Graph.Read( Pass, m_AmbientBuffer, RENDER_RESOURCE_ACCESS_STORAGE_READ );
+    }
     Graph.Read( Pass, Draw.pTexture );
     Graph.Read( Pass, Draw.pEnvironmentCube );
     Graph.Read( Pass, vram_GetShaderResource( m_BlackCubeTexture ) );

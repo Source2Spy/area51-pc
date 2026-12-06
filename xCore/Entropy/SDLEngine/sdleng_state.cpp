@@ -753,6 +753,10 @@ void sdlstate_BuildPresets( void )
     Raster.bDepthBiasEnable                            = TRUE;
     s_RasterPresets[RSTATE_RASTER_PRESET_DEPTH_BIASED] = Raster;
 
+    Raster.CullMode  = s_RasterPresets[RSTATE_RASTER_PRESET_SOLID].CullMode;
+    Raster.FrontFace = s_RasterPresets[RSTATE_RASTER_PRESET_SOLID].FrontFace;
+    s_RasterPresets[RSTATE_RASTER_PRESET_DEPTH_BIASED_CULL] = Raster;
+
     rstate_sampler_desc Sampler;
     s_SamplerPresets[RSTATE_SAMPLER_PRESET_LINEAR_WRAP] = Sampler;
 

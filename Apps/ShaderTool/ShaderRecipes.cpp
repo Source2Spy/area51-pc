@@ -26,10 +26,12 @@ std::vector<shader_combo_profile> MaterialProfiles( VertexContract Vertex )
         Profile["Detail"]              = { !!Material.Detail };
         Profile["AlphaTest"]           = { !!Material.AlphaTest };
         Profile["AdditiveEnvironment"] = { !!Material.AdditiveEnvironment };
+        Profile["Blend"]               = { static_cast<s64>( Material.Blend ) };
         Profile["Projection"]          = Material.ReceivesProjection ? std::vector<s64>{ 0, 1 } : std::vector<s64>{ 0 };
         Profile["Shadows"]             = Material.ReceivesShadow ? std::vector<s64>{ 0, 1 } : std::vector<s64>{ 0 };
-        Profile["Lighting"]            = { 0, 1 };
-        Profile["Cookies"]             = { 0, 1 };
+        const xbool Unlit = Material.Blend == ShaderBlend::Additive || Material.Blend == ShaderBlend::Subtractive;
+        Profile["Lighting"]            = Unlit ? std::vector<s64>{ 0 } : std::vector<s64>{ 0, 1 };
+        Profile["Cookies"]             = Unlit ? std::vector<s64>{ 0 } : std::vector<s64>{ 0, 1 };
         Profile["Damage"]              = { Vertex == VertexContract::Dynamic };
         Profile["CoverageAlpha"]       = Material.AlphaBlend ? std::vector<s64>{ 1 } : std::vector<s64>{ 0, 1 };
         Profile["Outputs"]             = Vertex == VertexContract::Dynamic ? std::vector<s64>{ 0, 1, 6, 7 } : std::vector<s64>{ 0, 1, 2, 3, 6, 7 };

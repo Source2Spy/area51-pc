@@ -889,7 +889,9 @@ void decal_mgr::BuildStaticSpans( void )
 
                 decal_span& span = m_StaticSpans.Append();
                 if ( BuildSpan( span, spanStart, i - spanStart, spanStart, i - spanStart,
-                                zone.Zone, m_pStaticData->pPos ) )
+                                zone.Zone, m_pStaticData->pPos,
+                                regInfo.m_BlendMode == decal_definition::DECAL_BLEND_NORMAL ||
+                                regInfo.m_BlendMode == decal_definition::DECAL_BLEND_SUBTRACT ) )
                 {
                     ++regInfo.m_StaticSpanCount;
                 }
@@ -926,7 +928,9 @@ xbool decal_mgr::RenderStaticDecals( registration_info& RegInfo, const texture& 
 
         decal_span span;
         if ( BuildSpan( span, spanStart, i - spanStart, spanStart, i - spanStart,
-                        0xffffffffu, RegInfo.m_pStaticPositions ) &&
+                        0xffffffffu, RegInfo.m_pStaticPositions,
+                        RegInfo.m_BlendMode == decal_definition::DECAL_BLEND_NORMAL ||
+                        RegInfo.m_BlendMode == decal_definition::DECAL_BLEND_SUBTRACT ) &&
              !SubmitSpan( RegInfo, span, RegInfo.m_pStaticPositions, RegInfo.m_pStaticUVs,
                           RegInfo.m_pStaticColors, Texture ) )
         {

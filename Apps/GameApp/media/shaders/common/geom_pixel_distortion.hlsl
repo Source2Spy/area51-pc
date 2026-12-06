@@ -82,7 +82,7 @@ float4 GeomShadeDistortionPixel( GEOM_PIXEL_INPUT Input, uint MaterialFlags, flo
 #endif
     FinalColor = lerp( SceneColor, FinalColor, FadeAlpha );
 
-#if A51_RECIPE_FORCED_GLOW
+#if A51_RECIPE_FORCED_GLOW && !A51_RECIPE_UNLIT
     // Tint the refracted scene and keep its existing glow mask.
     const float4 Glow     = GeomGetLightAmbCol( Input );
     const float  Strength = saturate( Glow.a ) * FadeAlpha;

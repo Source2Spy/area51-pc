@@ -167,14 +167,16 @@ private:
         vector2  UV;
         vector3p Normal;
         u32      LightingIndex;
+        u32      BakedLighting;
     };
 
-    static_assert( sizeof( GpuVertex ) == 40, "Decal GPU vertex layout must match HLSL" );
+    static_assert( sizeof( GpuVertex ) == 44, "Decal GPU vertex layout must match HLSL" );
     static_assert( offsetof( GpuVertex, Position ) == 0, "Decal GPU position offset must match PSO" );
     static_assert( offsetof( GpuVertex, Color ) == 12, "Decal GPU color offset must match PSO" );
     static_assert( offsetof( GpuVertex, UV ) == 16, "Decal GPU UV offset must match PSO" );
     static_assert( offsetof( GpuVertex, Normal ) == 24, "Decal normal offset must match PSO" );
     static_assert( offsetof( GpuVertex, LightingIndex ) == 36, "Decal lighting offset must match PSO" );
+    static_assert( offsetof( GpuVertex, BakedLighting ) == 40, "Decal baked lighting offset must match PSO" );
 
     struct DecalProgram
     {
@@ -251,7 +253,7 @@ private:
     //  DATA
     //-------------------------------------------------------------------------
 
-    shader        m_Vertices[2][2][2];
+    shader        m_Vertices[3][2][2];
     DecalProgram  m_Programs[4][2][2][2][2][3];
     DecalProgram* m_pActiveProgram = NULL;
 

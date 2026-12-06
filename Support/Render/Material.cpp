@@ -162,7 +162,7 @@ void material::Finalize( void )
     }
 
     xbool const EnvironmentRecipe = m_Type == Material_Diff_PerPixelEnv ||
-                                    m_Type == Material_Alpha_PerPolyEnv ||
+                                    ( m_Type == Material_Alpha_PerPolyEnv && !IsPostEffect ) ||
                                     m_Type == Material_Distortion_PerPolyEnv;
     xbool const DeclaresEnvironment = ( m_Flags & ( MATERIAL_FLAG_HAS_ENV_MAP | MATERIAL_FLAG_ENV_CUBE_MAP ) ) != 0;
     if( EnvironmentRecipe && !DeclaresEnvironment )
@@ -219,12 +219,12 @@ void material::Finalize( void )
         m_RenderData.Flags |= RENDER_FLAG_DEPTH_SORTED;
     }
 
-    if( !IsAlpha || ( ForceZFill && !Subtractive ) )
+    if( m_Desc.ReceivesProjection )
     {
         m_RenderData.Flags |= RENDER_FLAG_RECEIVES_PROJECTION;
     }
 
-    if( ( !IsAlpha || ForceZFill ) && !PunchThru )
+    if( m_Desc.ReceivesShadow )
     {
         m_RenderData.Flags |= RENDER_FLAG_RECEIVES_SHADOW;
     }

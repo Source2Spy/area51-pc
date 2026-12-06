@@ -890,7 +890,8 @@ xbool ForwardEncoder::BuildPhasePass( const RenderFrameContext& Frame,
         Frame.pGraph->Read( PassData, pBatch->DistortionScene );
     }
 
-    xbool HasSubtractive = FALSE;
+    xbool HasSubtractive      = FALSE;
+    xbool UsesForwardCommands = FALSE;
 
     for( s32 i = 0; i < pBatch->ItemCount; ++i )
     {
@@ -899,6 +900,7 @@ xbool ForwardEncoder::BuildPhasePass( const RenderFrameContext& Frame,
 
         if( Item.m_Source == DrawSource::Geom )
         {
+            UsesForwardCommands |= Item.m_nCommands != 0;
             Geom().DeclarePacketResources( *Frame.pGraph, PassData, Item.m_iPacketIndex );
         }
         else if( Item.m_Source == DrawSource::Decal )
@@ -911,7 +913,7 @@ xbool ForwardEncoder::BuildPhasePass( const RenderFrameContext& Frame,
         }
     }
 
-    Geom().DeclarePassResources( *Frame.pGraph, PassData );
+    Geom().DeclarePassResources( *Frame.pGraph, PassData, UsesForwardCommands );
 
     if( FirstPhase == FORWARD_PHASE_FIRST_PERSON && WriteSceneDepth && Frame.FirstPersonAmbientVisibility.IsValid() )
     {
@@ -1213,6 +1215,11 @@ xbool ForwardEncoder::BuildFirstPersonDepthPass( RenderFrameContext& Frame )
 
 xbool ForwardEncoder::BuildDepthPass( const RenderFrameContext& Frame )
 {
+    if( !SealSubmission( Frame ) )
+    {
+        return FALSE;
+    }
+
     RenderPassDesc DescData;
     DescData.pDebugName  = "SceneDepthPrepass";
     DescData.Color       = Frame.GetSceneLinearDepthTarget();
@@ -1299,6 +1306,11 @@ xbool ForwardEncoder::ExecuteOpaquePass( RenderPassContext& Context, ForwardEnco
 
 xbool ForwardEncoder::BuildOpaquePass( const RenderFrameContext& Frame )
 {
+    if( !SealSubmission( Frame ) )
+    {
+        return FALSE;
+    }
+
     RenderPassDesc DescData;
     DescData.pDebugName  = "SceneOpaque";
     DescData.Color       = Frame.GetSceneColorTarget();

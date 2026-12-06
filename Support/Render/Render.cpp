@@ -1062,7 +1062,17 @@ void AppendSkinGeomDraw( PrivateInst const& RegisteredInst, skin_geom& geom, xha
 static
 xbool ShouldCastShadow( material const& Material )
 {
-    return !Material.IsAlpha() || ( Material.ForcesZFill() && Material.UsesShadowAlpha() );
+    if( Material.GetBlendMode() == MATERIAL_BLEND_ADDITIVE ||
+        Material.GetBlendMode() == MATERIAL_BLEND_SUBTRACTIVE )
+    {
+        return FALSE;
+    }
+
+    if( Material.IsAlpha()||
+      ( Material.ForcesZFill() && Material.UsesShadowAlpha() ) )
+    {
+        return FALSE;
+    }    
 }
 
 //=========================================================================

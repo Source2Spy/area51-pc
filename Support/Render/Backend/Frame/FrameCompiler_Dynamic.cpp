@@ -236,7 +236,8 @@ void FrameCompiler::DeclarePacketResources( FrameGraphBuilder& Graph, RenderPass
 
 //=========================================================================
 
-void FrameCompiler::DeclarePassResources( FrameGraphBuilder& Graph, RenderPassId Pass ) const
+void FrameCompiler::DeclarePassResources( FrameGraphBuilder& Graph, RenderPassId Pass,
+                                         xbool UsesForwardCommands ) const
 {
     for( u32 i = 0; i < FrameStorage::STREAM_COUNT; ++i )
     {
@@ -275,7 +276,7 @@ void FrameCompiler::DeclarePassResources( FrameGraphBuilder& Graph, RenderPassId
         }
     }
 
-    if( m_ForwardCommandBuffer )
+    if( UsesForwardCommands && m_ForwardCommandBuffer )
     {
         Graph.Read( Pass, m_ForwardCommandBuffer, RENDER_RESOURCE_ACCESS_INDIRECT_READ );
     }

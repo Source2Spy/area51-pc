@@ -2572,13 +2572,14 @@ namespace
 
 //==============================================================================
 
-xbool decal_mgr::BuildSpan( decal_span& Span,
-                            s32         SourceStart,
-                            s32         SourceCount,
-                            s32         DecalStart,
-                            s32         DecalCount,
-                            u32         Zone,
-                            const position_data* pPos ) const
+xbool decal_mgr::BuildSpan( decal_span&          Span,
+                            s32                  SourceStart,
+                            s32                  SourceCount,
+                            s32                  DecalStart,
+                            s32                  DecalCount,
+                            u32                  Zone,
+                            const position_data* pPos,
+                            xbool                SampleBakedLighting ) const
 {
     if ( !pPos || ( SourceStart < 0 ) || ( SourceCount < 3 ) ||
          ( SourceCount > MAX_VERTS_PER_DECAL ) )
@@ -2625,7 +2626,10 @@ xbool decal_mgr::BuildSpan( decal_span& Span,
     }
 
     Span.GeometricNormal = normal;
-    Span.Ambient = SampleSpanAmbient( Span );
+    if ( SampleBakedLighting )
+    {
+        Span.Ambient = SampleSpanAmbient( Span );
+    }
     Span.IsValid = TRUE;
     return TRUE;
 }
@@ -2682,7 +2686,9 @@ void decal_mgr::BuildDynamicSpans( registration_info& RegInfo, s32 DecalStart, s
         }
 
         BuildSpan( RegInfo.m_pDynamicSpans[destination], spanStart, i - spanStart,
-                   DecalStart, nVerts, 0xffffffffu, RegInfo.m_pPositions );
+                   DecalStart, nVerts, 0xffffffffu, RegInfo.m_pPositions,
+                   RegInfo.m_BlendMode == decal_definition::DECAL_BLEND_NORMAL ||
+                   RegInfo.m_BlendMode == decal_definition::DECAL_BLEND_SUBTRACT );
         spanStart = -1;
     }
 }

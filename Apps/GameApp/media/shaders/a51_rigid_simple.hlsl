@@ -62,7 +62,7 @@ GEOM_PIXEL_INPUT VSMain( VS_INPUT Input )
     Output.UV = Input.UV + UVAnim.xy;
 #endif
 #if A51_SURFACE_INTERFACE & 2
-    Output.Color = float4(0,0,0,1);
+    Output.Color = float4(A51_RECIPE_UNLIT, A51_RECIPE_UNLIT, A51_RECIPE_UNLIT, 1);
     if( RigidInstances[InstanceID].ColorOffset != 0xffffffffu )
         Output.Color = DecodeRigidVertexColor(RigidVertexColors[RigidInstances[InstanceID].ColorOffset + Input.VertexIndex]);
 #endif
