@@ -1072,7 +1072,9 @@ xbool ShouldCastShadow( material const& Material )
       ( Material.ForcesZFill() && Material.UsesShadowAlpha() ) )
     {
         return FALSE;
-    }    
+    }
+
+    return TRUE;
 }
 
 //=========================================================================
