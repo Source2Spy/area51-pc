@@ -19,20 +19,19 @@ Links: [Game assets](https://github.com/Source2Spy/area51-pc/releases/) | [Devel
 This file contains the following sections:
 
 1. [About the Port](#about-the-port)
-2. [Renderer Features Explained](#renderer-features-explained)
-3. [TODO](#todo)
-4. [General Notes](#general-notes)
-5. [Getting the Source Code](#getting-the-source-code)
-6. [Compiling Windows Target](#compiling-windows-target)
-7. [Compiling Linux Target](#compiling-linux-target)
-8. [Compiling Android Target](#compiling-android-target)
-9. [Original Xbox (Legacy)](#original-xbox-legacy)
-10. [Shader Pipeline](#shader-pipeline)
-11. [Installation](#installation)
-12. [Development and Modding Tools](#development-and-modding-tools)
-13. [Bug Reports](#bug-reports)
-14. [License](#license)
-15. [FAQ](#faq)
+2. [TODO](#todo)
+3. [General Notes](#general-notes)
+4. [Getting the Source Code](#getting-the-source-code)
+5. [Compiling Windows Target](#compiling-windows-target)
+6. [Compiling Linux Target](#compiling-linux-target)
+7. [Compiling Android Target](#compiling-android-target)
+8. [Original Xbox (Legacy)](#original-xbox-legacy)
+9. [Shader Pipeline](#shader-pipeline)
+10. [Installation](#installation)
+11. [Development and Modding Tools](#development-and-modding-tools)
+12. [Bug Reports](#bug-reports)
+13. [License](#license)
+14. [FAQ](#faq)
 
 # About the Port
 
@@ -114,38 +113,6 @@ The original PC code was written around Direct3D, 32-bit Windows and the develop
 * Updated resource serialization for models, decals and lightmaps across compiler and architecture boundaries.
 * `ResourceTool` geometry compile/decompile workflow using `.rawgeom` descriptors, glTF meshes and separate collision output.
 * Restored and rewritten command-line tools for working with original game resources. See [Development and Modding Tools](#development-and-modding-tools).
-
-# Renderer Features Explained
-
-## Direct3D 12 and Vulkan
-
-The renderer has Direct3D 12 and Vulkan backends. Both use the original game's geometry and material data, but shaders and GPU resources are handled through the modern renderer rather than the old PC graphics code.
-
-The graphics API is built around SDL3, which may introduce certain limitations due to the framework's relative novelty and ongoing development. Some features or behaviors may not yet be fully mature or optimized.
-
-## Lighting and Shadows
-
-Dreamland-51 supports EVSM shadow maps and hard shadows. EVSM allows filtered shadow-map lookups; hard shadows preserve a sharp edge. Blinn-Phong lighting remains available for the original materials, and the flashlight has its own per-pixel lighting path.
-
-Lighting on `.skingeom` and `.rigidgeom` has also been corrected. Those formats are used by different parts of the game, so character geometry and rigid debris/effects both need to be handled by the renderer.
-
-## XeGTAO and Screen Space Reflections
-
-XeGTAO provides screen-space ambient occlusion. It uses scene depth to estimate occlusion around corners, objects and nearby surfaces.
-
-Screen Space Reflections use information from the rendered frame to produce reflections. As with other SSR implementations, geometry that is not represented in the current screen image cannot contribute to those reflections.
-
-Both effects are integrated into the reworked framegraph instead of being bolted onto the original rendering loop.
-
-## Anti-aliasing and Post-processing
-
-CMAA2 are post-process anti-aliasing method, SSAA, which renders the scene at a higher resolution before downsampling, and MSAA which operates on coverage samples during rendering. The renderer supports all three.
-
-The post-processing work also includes film grain and screen warp from beta versions of *Area-51*, along with radial blur and fog from the PlayStation 2 release. Brightness and contrast settings have been corrected as part of the same renderer work.
-
-## Cloth and Primitive Rendering
-
-Cloth uses tessellation in the new renderer. The rewritten `d3deng_draw` path handles engine-drawn primitives with proper lighting and shading, including geometry that did not behave correctly through the old rendering code.
 
 # TODO
 
